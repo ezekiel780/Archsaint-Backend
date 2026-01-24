@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>My Order Fellow - Email Verification</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .header {
+            background-color: #007bff;
+            color: white;
+            padding: 20px;
+            text-align: center;
+            border-radius: 5px 5px 0 0;
+        }
+        .content {
+            background-color: #f8f9fa;
+            padding: 30px;
+            border-radius: 0 0 5px 5px;
+        }
+        .otp-code {
+            background-color: #e9ecef;
+            border: 2px solid #007bff;
+            border-radius: 5px;
+            padding: 15px;
+            text-align: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #007bff;
+            letter-spacing: 3px;
+            margin: 20px 0;
+        }
+        .footer {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #dee2e6;
+            font-size: 12px;
+            color: #6c757d;
+            text-align: center;
+        }
+        .warning {
+            background-color: #fff3cd;
+            border: 1px solid #ffeaa7;
+            color: #856404;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>My Order Fellow</h1>
+        <h2>Email Verification Required</h2>
+    </div>
+
+    <div class="content">
+        <p>Hello,</p>
+
+        <p>Welcome to My Order Fellow! To complete your company registration and start tracking orders, please verify your email address.</p>
+
+        <p>Your verification code is:</p>
+
+        <div class="otp-code">{{ otp_code }}</div>
+
+        <div class="warning">
+            <strong>Important:</strong> This code will expire in {{ expiry_minutes }} minutes. Please use it promptly to verify your account.
+        </div>
+
+        <p>If you didn't request this verification, please ignore this email. Your account will remain unverified.</p>
+
+        <p>Once verified, you'll be able to:</p>
+        <ul>
+            <li>Submit your KYC information for approval</li>
+            <li>Set up webhook integrations with your e-commerce platform</li>
+            <li>Start tracking orders and notifying customers</li>
+        </ul>
+
+        <p>If you have any questions, feel free to contact our support team.</p>
+
+        <p>Best regards,<br>
+        The My Order Fellow Team</p>
+    </div>
+
+    <div class="footer">
+        <p>This is an automated message from My Order Fellow. Please do not reply to this email.</p>
+        <p>&copy; 2026 My Order Fellow. All rights reserved.</p>
+    </div>
+</body>
+</html>

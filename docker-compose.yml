@@ -10,7 +10,7 @@ services:
       - POSTGRES_USER=${DB_USER}
       - POSTGRES_PASSWORD=${DB_PASSWORD}
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -43,10 +43,6 @@ services:
     build:
       context: .
     env_file: .env
-    command: >
-      sh -c "python manage.py makemigrations &&
-             python manage.py migrate &&
-             gunicorn api.wsgi --bind 0.0.0.0:8000"
     ports:
       - "8000:8000"
     volumes:
@@ -63,6 +59,24 @@ services:
         condition: service_healthy
     networks:
       - web
+    develop:
+      watch:
+        # Restart service when Python files change
+        - path: ./api
+          action: sync
+          target: /api
+          ignore:
+            - __pycache__/
+            - "*.pyc"
+            - .git/
+        # Rebuild when requirements change
+        - path: ./requirements.txt
+          action: rebuild
+        - path: ./requirements.pip
+          action: rebuild
+        # Rebuild when Dockerfile changes
+        - path: ./Dockerfile
+          action: rebuild
 
   # Celery Worker
   celery_worker:
@@ -83,6 +97,16 @@ services:
       - web
     networks:
       - web
+    develop:
+      watch:
+        # Restart worker when Python files change
+        - path: ./api
+          action: sync
+          target: /api
+          ignore:
+            - __pycache__/
+            - "*.pyc"
+            - .git/
 
 volumes:
   postgres_data:

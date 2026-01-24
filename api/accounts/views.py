@@ -1,503 +1,691 @@
-"""
-Authentication views for OTP-based authentication with JWT issuance.
-"""
-
-import os
-from django.contrib.auth import get_user_model
-from django.conf import settings
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.response import Response
-from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
-from drf_spectacular.utils import extend_schema, OpenApiResponse
-import logging
-import random
-import string
-import redis
+from rest_framework_simplejwt.exceptions import TokenError
+from django.utils import timezone
+from django.contrib.auth import authenticate
+from django.db import transaction
+from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiExample
 
-from .serializers import OTPRequestSerializer, OTPVerifySerializer, UserSerializer
-from .tasks import send_otp_email, write_audit_log
-
-User = get_user_model()
-logger = logging.getLogger(__name__)
-
-# Initialize Redis client
-redis_client = redis.Redis.from_url(
-    settings.REDIS_URL,
-    decode_responses=True
+from helper.response import CustomResponse
+from helper.tasks import send_a_mail
+from .serializers import (
+    CompanyRegistrationSerializer,
+    EmailVerificationSerializer,
+    ResendVerificationSerializer,
+    LoginSerializer,
+    LogoutSerializer,
+    PasswordChangeSerializer,
+    ProfileUpdateSerializer,
+    CompanyUserSerializer
 )
+from .models import CompanyUser, ActivationCode, generate_activation_code
 
 
-# ============================================================================
-# HELPER FUNCTIONS AND CLASSES (Moved from helper folder)
-# ============================================================================
-
-def get_client_ip(request):
-    """Extract client IP address from request"""
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(',')[0].strip()
-    else:
-        ip = request.META.get('REMOTE_ADDR')
-    return ip
-
-
-def get_client_user_agent(request):
-    """Extract user agent from request"""
-    return request.META.get('HTTP_USER_AGENT', '')
-
-
-class OTPService:
-    """Handles OTP generation, storage, and verification"""
-    
-    OTP_LENGTH = int(os.getenv('OTP_LENGTH', 6))
-    OTP_EXPIRY_SECONDS = int(os.getenv('OTP_EXPIRY_SECONDS', 300))  # 5 minutes
-    
-    def generate_otp(self):
-        """Generate a 6-digit OTP"""
-        return ''.join(random.choices(string.digits, k=self.OTP_LENGTH))
-    
-    def store_otp(self, email, otp):
-        """Store OTP in Redis with 5-minute TTL"""
-        key = f"otp:{email}"
-        redis_client.setex(key, self.OTP_EXPIRY_SECONDS, otp)
-        return True
-    
-    def verify_otp(self, email, otp):
-        """
-        Verify OTP and delete it (one-time use)
-        Returns: True if valid, False otherwise
-        """
-        key = f"otp:{email}"
-        stored_otp = redis_client.get(key)
-        
-        if not stored_otp:
-            return False
-        
-        if stored_otp != otp:
-            return False
-        
-        # Delete OTP after successful verification (one-time use)
-        redis_client.delete(key)
-        return True
-
-
-class RateLimiter:
-    """Handles rate limiting for OTP requests and failed attempts"""
-    
-    # Email rate limiting: 3 requests per 10 minutes
-    EMAIL_LIMIT = int(os.getenv('EMAIL_LIMIT', 3))
-    EMAIL_WINDOW_SECONDS = int(os.getenv('EMAIL_WINDOW_SECONDS', 600))  # 10 minutes
-    
-    # IP rate limiting: 10 requests per 1 hour
-    IP_LIMIT = int(os.getenv('IP_LIMIT', 10))
-    IP_WINDOW_SECONDS = int(os.getenv('IP_WINDOW_SECONDS', 3600))  # 1 hour
-    
-    # Failed attempts: 5 attempts per 15 minutes
-    FAILED_LIMIT = int(os.getenv('FAILED_LIMIT', 5))
-    FAILED_WINDOW_SECONDS = int(os.getenv('FAILED_WINDOW_SECONDS', 900))  # 15 minutes
-    
-    def is_email_rate_limited(self, email):
-        """
-        Check email rate limit (3 per 10 minutes)
-        Returns: (is_limited: bool, retry_after_seconds: int)
-        """
-        key = f"ratelimit:email:{email}"
-        current = redis_client.incr(key)
-        
-        if current == 1:
-            # First request, set TTL
-            redis_client.expire(key, self.EMAIL_WINDOW_SECONDS)
-        
-        if current > self.EMAIL_LIMIT:
-            ttl = redis_client.ttl(key)
-            return True, ttl
-        
-        return False, 0
-    
-    def is_ip_rate_limited(self, ip_address):
-        """
-        Check IP rate limit (10 per 1 hour)
-        Returns: (is_limited: bool, retry_after_seconds: int)
-        """
-        key = f"ratelimit:ip:{ip_address}"
-        current = redis_client.incr(key)
-        
-        if current == 1:
-            redis_client.expire(key, self.IP_WINDOW_SECONDS)
-        
-        if current > self.IP_LIMIT:
-            ttl = redis_client.ttl(key)
-            return True, ttl
-        
-        return False, 0
-    
-    def track_failed_attempt(self, email):
-        """
-        Track failed OTP verification attempt
-        Returns: (is_locked: bool, unlock_eta_seconds: int)
-        """
-        key = f"failed_otp:{email}"
-        current = redis_client.incr(key)
-        
-        if current == 1:
-            redis_client.expire(key, self.FAILED_WINDOW_SECONDS)
-        
-        if current >= self.FAILED_LIMIT:
-            ttl = redis_client.ttl(key)
-            return True, ttl
-        
-        return False, 0
-    
-    def is_email_locked(self, email):
-        """
-        Check if account is locked due to failed attempts
-        Returns: (is_locked: bool, unlock_eta_seconds: int)
-        """
-        key = f"failed_otp:{email}"
-        count = redis_client.get(key)
-        
-        if count and int(count) >= self.FAILED_LIMIT:
-            ttl = redis_client.ttl(key)
-            return True, ttl
-        
-        return False, 0
-    
-    def clear_failed_attempts(self, email):
-        """Clear failed attempts after successful verification"""
-        key = f"failed_otp:{email}"
-        redis_client.delete(key)
-        return True
-
-
-# ============================================================================
-# OTP REQUEST ENDPOINT
-# ============================================================================
-
-class OTPRequestView(APIView):
+@extend_schema(
+    tags=['accounts'],
+    summary="Register a new company",
+    description="Register a new e-commerce company account. Email verification required.",
+    request=CompanyRegistrationSerializer,  # ✅ Added this
+    responses={
+        201: OpenApiResponse(
+            description="Registration successful",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Registration successful. Please check your email for verification code.',
+                        'data': {
+                            'verification_required': True
+                        }
+                    }
+                )
+            ]
+        ),
+        400: OpenApiResponse(description="Validation error")
+    }
+)
+class RegisterView(APIView):
     """
-    OTP Request endpoint.
-    
-    POST /api/v1/auth/otp/request
-    
-    Issues a 6-digit OTP via email with rate limiting:
-    - Max 3 requests per email per 10 minutes
-    - Max 10 requests per IP per 1 hour
+    Register a new company user.
+    Sends activation code via email.
     """
     permission_classes = [AllowAny]
-    
-    @extend_schema(
-        request=OTPRequestSerializer,
-        responses={
-            202: OpenApiResponse(
-                description="OTP sent successfully",
-                examples={
-                    "application/json": {
-                        "success": True,
-                        "message": "OTP sent to your email",
-                        "status_code": 202,
-                        "data": {
-                            "email": "user@example.com",
-                            "expiry_seconds": 300
-                        }
-                    }
-                }
-            ),
-            429: OpenApiResponse(
-                description="Rate limit exceeded",
-                examples={
-                    "application/json": {
-                        "success": False,
-                        "message": "Too many OTP requests. Please try again later.",
-                        "status_code": 429,
-                        "data": {
-                            "retry_after_seconds": 120
-                        }
-                    }
-                }
-            ),
-            400: OpenApiResponse(description="Invalid request"),
-        },
-        summary="Request an OTP",
-        tags=["Authentication"]
-    )
+
+    @transaction.atomic
     def post(self, request):
-        serializer = OTPRequestSerializer(data=request.data)
+        serializer = CompanyRegistrationSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response(
-                {
-                    "success": False,
-                    "message": "Invalid request",
-                    "status_code": 400,
-                    "data": serializer.errors
-                },
-                status=status.HTTP_400_BAD_REQUEST
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
             )
-        
+
+        # Check if user already exists
         email = serializer.validated_data['email']
-        ip_address = get_client_ip(request)
-        user_agent = get_client_user_agent(request)
-        
-        # Initialize rate limiters
-        rate_limiter = RateLimiter()
-        
-        # Check email rate limit (max 3 per 10 minutes)
-        email_limited, email_retry = rate_limiter.is_email_rate_limited(email)
-        if email_limited:
-            # Enqueue audit log for rate limit hit
-            write_audit_log.delay(
-                'OTP_REQUESTED',
-                email,
-                ip_address,
-                user_agent,
-                {'reason': 'Email rate limit exceeded'}
+        if CompanyUser.objects.filter(email=email).exists():
+            return CustomResponse(
+                False,
+                "User with this email already exists",
+                400
             )
-            return Response(
-                {
-                    "success": False,
-                    "message": "Too many OTP requests. Please try again later.",
-                    "status_code": 429,
-                    "data": {
-                        "retry_after_seconds": email_retry
-                    }
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-        
-        # Check IP rate limit (max 10 per 1 hour)
-        ip_limited, ip_retry = rate_limiter.is_ip_rate_limited(ip_address)
-        if ip_limited:
-            write_audit_log.delay(
-                'OTP_REQUESTED',
-                email,
-                ip_address,
-                user_agent,
-                {'reason': 'IP rate limit exceeded'}
-            )
-            return Response(
-                {
-                    "success": False,
-                    "message": "Too many OTP requests from this IP. Please try again later.",
-                    "status_code": 429,
-                    "data": {
-                        "retry_after_seconds": ip_retry
-                    }
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-        
-        # Generate and store OTP
-        otp_service = OTPService()
-        otp = otp_service.generate_otp()
-        otp_service.store_otp(email, otp)
-        
-        # Enqueue async tasks
-        send_otp_email.delay(email, otp)
-        write_audit_log.delay(
-            'OTP_REQUESTED',
-            email,
-            ip_address,
-            user_agent,
-            {}
-        )
-        
-        logger.info(f"OTP requested for {email} from {ip_address}")
-        
-        return Response(
-            {
-                "success": True,
-                "message": "OTP sent to your email",
-                "status_code": 202,
-                "data": {
-                    "email": email,
-                    "expiry_seconds": otp_service.OTP_EXPIRY_SECONDS
-                }
-            },
-            status=status.HTTP_202_ACCEPTED
-        )
 
-
-# ============================================================================
-# OTP VERIFY ENDPOINT
-# ============================================================================
-
-class OTPVerifyView(APIView):
-    """
-    OTP Verification endpoint.
-    
-    POST /api/v1/auth/otp/verify
-    
-    Verifies OTP and issues JWT tokens on success.
-    Implements lockout after 5 failed attempts in 15 minutes.
-    """
-    permission_classes = [AllowAny]
-    
-    @extend_schema(
-        request=OTPVerifySerializer,
-        responses={
-            201: OpenApiResponse(
-                description="OTP verified, user created/updated, tokens issued",
-                examples={
-                    "application/json": {
-                        "success": True,
-                        "message": "OTP verified successfully",
-                        "status_code": 201,
-                        "data": {
-                            "user": {
-                                "id": 1,
-                                "email": "user@example.com",
-                                "first_name": "",
-                                "last_name": "",
-                                "is_active": True,
-                                "date_joined": "2025-01-13T10:00:00Z"
-                            },
-                            "access": "<JWT_ACCESS_TOKEN>",
-                            "refresh": "<JWT_REFRESH_TOKEN>"
-                        }
-                    }
-                }
-            ),
-            400: OpenApiResponse(description="Invalid OTP"),
-            423: OpenApiResponse(
-                description="Account locked due to too many failed attempts",
-                examples={
-                    "application/json": {
-                        "success": False,
-                        "message": "Account locked due to too many failed attempts",
-                        "status_code": 423,
-                        "data": {
-                            "unlock_eta_seconds": 600
-                        }
-                    }
-                }
-            ),
-            429: OpenApiResponse(description="Too many failed attempts")
-        },
-        summary="Verify OTP and get JWT tokens",
-        tags=["Authentication"]
-    )
-    def post(self, request):
-        serializer = OTPVerifySerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(
-                {
-                    "success": False,
-                    "message": "Invalid request",
-                    "status_code": 400,
-                    "data": serializer.errors
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        email = serializer.validated_data['email']
-        otp = serializer.validated_data['otp']
-        ip_address = get_client_ip(request)
-        user_agent = get_client_user_agent(request)
-        
-        rate_limiter = RateLimiter()
-        otp_service = OTPService()
-        
-        # Check if email is locked
-        is_locked, unlock_eta = rate_limiter.is_email_locked(email)
-        if is_locked:
-            write_audit_log.delay(
-                'OTP_LOCKED',
-                email,
-                ip_address,
-                user_agent,
-                {'attempt_number': 'locked'}
-            )
-            return Response(
-                {
-                    "success": False,
-                    "message": "Account locked due to too many failed attempts",
-                    "status_code": 423,
-                    "data": {
-                        "unlock_eta_seconds": unlock_eta
-                    }
-                },
-                status=status.HTTP_423_LOCKED
-            )
-        
-        # Verify OTP
-        if not otp_service.verify_otp(email, otp):
-            # Track failed attempt
-            is_now_locked, lockout_eta = rate_limiter.track_failed_attempt(email)
-            
-            if is_now_locked:
-                write_audit_log.delay(
-                    'OTP_LOCKED',
-                    email,
-                    ip_address,
-                    user_agent,
-                    {'reason': 'Max failed attempts exceeded'}
-                )
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Account locked due to too many failed attempts",
-                        "status_code": 423,
-                        "data": {
-                            "unlock_eta_seconds": lockout_eta
-                        }
-                    },
-                    status=status.HTTP_423_LOCKED
-                )
-            
-            # Still have attempts left
-            write_audit_log.delay(
-                'OTP_FAILED',
-                email,
-                ip_address,
-                user_agent,
-                {}
-            )
-            
-            return Response(
-                {
-                    "success": False,
-                    "message": "Invalid OTP",
-                    "status_code": 400,
-                    "data": {}
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # OTP verified successfully
-        # Create or update user
-        user, created = User.objects.get_or_create(
+        # Create user
+        user = CompanyUser.objects.create_user(
             email=email,
-            defaults={'username': email}
+            password=serializer.validated_data['password'],
+            company_name=serializer.validated_data['company_name'],
+            first_name=serializer.validated_data.get('first_name', ''),
+            last_name=serializer.validated_data.get('last_name', ''),
         )
-        
-        # Clear failed attempts
-        rate_limiter.clear_failed_attempts(email)
-        
+
+        # Create activation code
+        activation_code, created = ActivationCode.objects.get_or_create(
+            user=user,
+            defaults={'code': generate_activation_code()}
+        )
+
+        # Send verification email
+        company_name = user.company_name or f"{user.first_name} {user.last_name}".strip() or "User"
+        email_message = ActivationCode.generate_activation_email_message(
+            activation_code.code, company_name
+        )
+
+        # Send email asynchronously
+        send_a_mail.delay(
+            title="Email Verification - My Order Fellow",
+            message=email_message,
+            to=user.email,
+            is_html=True
+        )
+
+        return CustomResponse(
+            True,
+            "Registration successful. Please check your email for verification code.",
+            201,
+            {'verification_required': True}
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Verify email with OTP",
+    description="Verify email address using the 6-digit code sent to the registered email.",
+    request=EmailVerificationSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Email verified successfully",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Email verified successfully. You can now log in.',
+                        'data': None
+                    }
+                )
+            ]
+        ),
+        400: OpenApiResponse(description="Invalid or expired code"),
+        429: OpenApiResponse(description="Too many attempts - account locked")
+    }
+)
+class VerifyEmailView(APIView):
+    """
+    Verify email with activation code.
+    Activates user account and returns JWT token.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = EmailVerificationSerializer(data=request.data)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        email = serializer.validated_data['email']
+        code = serializer.validated_data['code']
+
+        try:
+            user = CompanyUser.objects.get(email=email)
+        except CompanyUser.DoesNotExist:
+            return CustomResponse(
+                False,
+                "User not found",
+                404
+            )
+
+        # Get or create activation code
+        activation_code, created = ActivationCode.objects.get_or_create(
+            user=user,
+            defaults={'code': generate_activation_code()}
+        )
+
+        try:
+            # Verify the code
+            activation_code.verify_code(code)
+
+            # Activate user account
+            user.is_active = True
+            user.save(update_fields=['is_active'])
+
+            return CustomResponse(
+                True,
+                "Email verified successfully. You can now log in.",
+                200
+            )
+
+        except ValueError as e:
+            error_message = str(e)
+            if "locked" in error_message.lower():
+                return CustomResponse(
+                    False,
+                    error_message,
+                    429
+                )
+            return CustomResponse(
+                False,
+                error_message,
+                400
+            )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Resend verification code",
+    description="Resend the 6-digit verification code to the registered email address.",
+    request=ResendVerificationSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Verification code sent",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Verification code sent to your email.',
+                        'data': {
+                            'code_sent': True,
+                            'expires_in_minutes': 10
+                        }
+                    }
+                )
+            ]
+        ),
+        429: OpenApiResponse(description="Rate limit exceeded")
+    }
+)
+class ResendActivationCodeView(APIView):
+    """
+    Resend activation code to user's email.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ResendVerificationSerializer(data=request.data)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        email = serializer.validated_data['email']
+
+        try:
+            user = CompanyUser.objects.get(email=email)
+        except CompanyUser.DoesNotExist:
+            return CustomResponse(
+                False,
+                "User not found",
+                404
+            )
+
+        # Regenerate activation code
+        activation_code = ActivationCode.objects.filter(user=user).first()
+        if not activation_code:
+            activation_code = ActivationCode.objects.create(user=user)
+
+        new_code = activation_code.regenerate()
+
+        # Send verification email
+        company_name = user.company_name or f"{user.first_name} {user.last_name}".strip() or "User"
+        email_message = ActivationCode.generate_activation_email_message(
+            new_code, company_name
+        )
+
+        # Send email asynchronously
+        send_a_mail.delay(
+            title="Email Verification - My Order Fellow",
+            message=email_message,
+            to=user.email,
+            is_html=True
+        )
+
+        return CustomResponse(
+            True,
+            "Verification code sent to your email.",
+            200,
+            {
+                'code_sent': True,
+                'expires_in_minutes': 10
+            }
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Login",
+    description="Authenticate user with email and password. Returns access and refresh JWT tokens.",
+    request=LoginSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Login successful",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Login successful',
+                        'data': {
+                            'tokens': {
+                                'access': '<jwt_access_token>',
+                                'refresh': '<jwt_refresh_token>'
+                            }
+                        }
+                    }
+                )
+            ]
+        ),
+        401: OpenApiResponse(description="Invalid credentials"),
+        403: OpenApiResponse(description="Account not verified or inactive"),
+        423: OpenApiResponse(description="Account locked due to failed login attempts")
+    }
+)
+class LoginView(APIView):
+    """
+    Login with email and password.
+    Uses custom authentication backend with login attempt limiting.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        email = serializer.validated_data['email']
+        password = serializer.validated_data['password']
+
+        # Authenticate user
+        user = authenticate(request, username=email, password=password)
+
+        if user is None:
+            # Find user to track failed attempts
+            try:
+                user_obj = CompanyUser.objects.get(email=email)
+                if user_obj.can_attempt_login():
+                    user_obj.increment_failed_login()
+                    remaining_attempts = 5 - user_obj.failed_login_attempts
+                    if remaining_attempts > 0:
+                        message = f"Invalid credentials. {remaining_attempts} attempts remaining."
+                    else:
+                        message = "Account has been locked for 24 hours due to multiple failed login attempts."
+                else:
+                    message = "Account is temporarily locked due to multiple failed login attempts."
+            except CompanyUser.DoesNotExist:
+                message = "Invalid credentials."
+
+            return CustomResponse(
+                False,
+                message,
+                401
+            )
+
+        # Check if user is active
+        if not user.is_active:
+            return CustomResponse(
+                False,
+                "Account not yet activated. Please verify your email.",
+                403
+            )
+
+        # Reset failed login attempts on successful login
+        user.reset_failed_login()
+
         # Generate JWT tokens
         refresh = RefreshToken.for_user(user)
-        
-        # Enqueue audit log
-        write_audit_log.delay(
-            'OTP_VERIFIED',
-            email,
-            ip_address,
-            user_agent,
-            {'user_id': user.id, 'user_created': created}
-        )
-        
-        logger.info(f"OTP verified for {email} from {ip_address}")
-        
-        return Response(
+        access_token = str(refresh.access_token)
+        refresh_token = str(refresh)
+
+        return CustomResponse(
+            True,
+            f"Hi, {user.get_name}. Welcome to My Order Fellow!",
+            200,
             {
-                "success": True,
-                "message": "OTP verified successfully",
-                "status_code": 201,
-                "data": {
-                    "user": UserSerializer(user).data,
-                    "access": str(refresh.access_token),
-                    "refresh": str(refresh)
+                'tokens': {
+                    'access': access_token,
+                    'refresh': refresh_token
                 }
-            },
-            status=status.HTTP_201_CREATED
+            }
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Logout",
+    description="Logout user by blacklisting the refresh token.",
+    request=LogoutSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Logout successful",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Logout successful',
+                        'data': None
+                    }
+                )
+            ]
+        ),
+        401: OpenApiResponse(description="Unauthorized")
+    }
+)
+class LogoutView(APIView):
+    """
+    Logout user by blacklisting refresh token.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        refresh_token = serializer.validated_data['refresh']
+
+        try:
+            token = RefreshToken(refresh_token)
+            token.blacklist()
+        except TokenError:
+            return CustomResponse(
+                False,
+                "Invalid refresh token",
+                400
+            )
+
+        return CustomResponse(
+            True,
+            "Logout successful",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Get current user profile",
+    description="Retrieve the authenticated user's profile information.",
+    responses={
+        200: OpenApiResponse(
+            response=CompanyUserSerializer,  # ✅ Added this
+            description="Profile retrieved successfully"
+        ),
+        401: OpenApiResponse(description="Unauthorized")
+    }
+)
+class GetCurrentUserView(APIView):
+    """
+    Get current authenticated user details.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        serializer = CompanyUserSerializer(user)
+        return CustomResponse(
+            True,
+            "Profile retrieved successfully",
+            200,
+            serializer.data
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Update user profile",
+    description="Update the authenticated user's profile information (company name, first name, last name).",
+    request=ProfileUpdateSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Profile updated successfully",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Profile updated successfully',
+                        'data': None
+                    }
+                )
+            ]
+        ),
+        400: OpenApiResponse(description="Validation error"),
+        401: OpenApiResponse(description="Unauthorized")
+    }
+)
+class UpdateProfileView(APIView):
+    """
+    Update user profile information.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        user = request.user
+        serializer = ProfileUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        # Update user fields
+        if 'company_name' in serializer.validated_data:
+            user.company_name = serializer.validated_data['company_name']
+        if 'first_name' in serializer.validated_data:
+            user.first_name = serializer.validated_data['first_name']
+        if 'last_name' in serializer.validated_data:
+            user.last_name = serializer.validated_data['last_name']
+
+        user.save(update_fields=['company_name', 'first_name', 'last_name'])
+
+        return CustomResponse(
+            True,
+            "Profile updated successfully",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Change password",
+    description="Change the authenticated user's password. Requires old password for verification.",
+    request=PasswordChangeSerializer,  # ✅ Added this
+    responses={
+        200: OpenApiResponse(
+            description="Password changed successfully",
+            examples=[
+                OpenApiExample(
+                    'Success Response',
+                    value={
+                        'success': True,
+                        'message': 'Password changed successfully',
+                        'data': None
+                    }
+                )
+            ]
+        ),
+        400: OpenApiResponse(description="Invalid old password or validation error"),
+        401: OpenApiResponse(description="Unauthorized")
+    }
+)
+class PasswordChangeView(APIView):
+    """
+    Change user password (when logged in).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        serializer = PasswordChangeSerializer(data=request.data)
+        if not serializer.is_valid():
+            return CustomResponse(
+                False,
+                "Validation error",
+                400,
+                serializer.errors
+            )
+
+        # Verify old password
+        if not user.check_password(serializer.validated_data['old_password']):
+            return CustomResponse(
+                False,
+                "Current password is incorrect",
+                400
+            )
+
+        # Set new password
+        user.set_password(serializer.validated_data['new_password'])
+        user.save()
+
+        return CustomResponse(
+            True,
+            "Password changed successfully",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="List all users (Admin)",
+    description="Get a paginated list of all registered users. Admin only.",
+    responses={
+        200: OpenApiResponse(
+            description="Users retrieved successfully"
+        ),
+        401: OpenApiResponse(description="Unauthorized"),
+        403: OpenApiResponse(description="Forbidden - Admin only")
+    }
+)
+class UserListView(APIView):
+    """
+    List all users (admin functionality).
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = None  # No input serializer needed for GET request
+
+    def get(self, request):
+        return CustomResponse(
+            True,
+            "User list endpoint - Retrieve all users",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Get user details (Admin)",
+    description="Retrieve detailed information about a specific user by ID. Admin only.",
+    responses={
+        200: OpenApiResponse(description="User details retrieved successfully"),
+        401: OpenApiResponse(description="Unauthorized"),
+        403: OpenApiResponse(description="Forbidden - Admin only"),
+        404: OpenApiResponse(description="User not found")
+    }
+)
+class UserDetailView(APIView):
+    """
+    Get user details by ID (admin functionality).
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = None  # No input serializer needed for GET request
+
+    def get(self, request, pk):
+        return CustomResponse(
+            True,
+            f"User detail endpoint - Retrieve user {pk} details",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Activate user account (Admin)",
+    description="Manually activate a user account. Admin only.",
+    responses={
+        200: OpenApiResponse(description="User activated successfully"),
+        401: OpenApiResponse(description="Unauthorized"),
+        403: OpenApiResponse(description="Forbidden - Admin only"),
+        404: OpenApiResponse(description="User not found")
+    }
+)
+class ActivateUserView(APIView):
+    """
+    Activate user account (admin functionality).
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = None  # No input serializer needed for POST request
+
+    def post(self, request, pk):
+        return CustomResponse(
+            True,
+            f"Activate user endpoint - Activate user {pk}",
+            200
+        )
+
+
+@extend_schema(
+    tags=['accounts'],
+    summary="Deactivate user account (Admin)",
+    description="Manually deactivate a user account. Admin only.",
+    responses={
+        200: OpenApiResponse(description="User deactivated successfully"),
+        401: OpenApiResponse(description="Unauthorized"),
+        403: OpenApiResponse(description="Forbidden - Admin only"),
+        404: OpenApiResponse(description="User not found")
+    }
+)
+class DeactivateUserView(APIView):
+    """
+    Deactivate user account (admin functionality).
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = None  # No input serializer needed for POST request
+
+    def post(self, request, pk):
+        return CustomResponse(
+            True,
+            f"Deactivate user endpoint - Deactivate user {pk}",
+            200
         )

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>My Order Fellow - One-Time Password</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .header {
+            background-color: #28a745;
+            color: white;
+            padding: 20px;
+            text-align: center;
+            border-radius: 5px 5px 0 0;
+        }
+        .content {
+            background-color: #f8f9fa;
+            padding: 30px;
+            border-radius: 0 0 5px 5px;
+        }
+        .otp-code {
+            background-color: #e9ecef;
+            border: 2px solid #28a745;
+            border-radius: 5px;
+            padding: 15px;
+            text-align: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #28a745;
+            letter-spacing: 3px;
+            margin: 20px 0;
+        }
+        .footer {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #dee2e6;
+            font-size: 12px;
+            color: #6c757d;
+            text-align: center;
+        }
+        .warning {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .info-box {
+            background-color: #d1ecf1;
+            border: 1px solid #bee5eb;
+            color: #0c5460;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>My Order Fellow</h1>
+        {% if otp_type == 'password_reset' %}
+        <h2>Password Reset Code</h2>
+        {% else %}
+        <h2>One-Time Password</h2>
+        {% endif %}
+    </div>
+
+    <div class="content">
+        <p>Hello,</p>
+
+        {% if otp_type == 'password_reset' %}
+        <p>You have requested to reset your password for your My Order Fellow account. Use the code below to complete the password reset process.</p>
+        {% else %}
+        <p>You have requested a one-time password for your My Order Fellow account. Use the code below to proceed.</p>
+        {% endif %}
+
+        <p>Your {{ otp_type|title|cut:'_' }} code is:</p>
+
+        <div class="otp-code">{{ otp_code }}</div>
+
+        <div class="warning">
+            <strong>Security Notice:</strong> This code will expire in {{ expiry_minutes }} minutes and can only be used once. Do not share this code with anyone.
+        </div>
+
+        <div class="info-box">
+            <strong>What happens next?</strong>
+            {% if otp_type == 'password_reset' %}
+            <p>Enter this code in the password reset form to create a new password for your account.</p>
+            {% else %}
+            <p>Use this code to complete your account verification or authentication process.</p>
+            {% endif %}
+        </div>
+
+        <p>If you didn't request this code, please contact our support team immediately or ignore this email.</p>
+
+        <p>For your security, we recommend:</p>
+        <ul>
+            <li>Using a strong, unique password</li>
+            <li>Enabling two-factor authentication when available</li>
+            <li>Regularly monitoring your account activity</li>
+        </ul>
+
+        <p>If you have any questions or concerns, please don't hesitate to contact our support team.</p>
+
+        <p>Best regards,<br>
+        The My Order Fellow Security Team</p>
+    </div>
+
+    <div class="footer">
+        <p>This is an automated security message from My Order Fellow. Please do not reply to this email.</p>
+        <p>&copy; 2026 My Order Fellow. All rights reserved.</p>
+        <p>This email was sent to you because a {{ otp_type|title|cut:'_' }} was requested for your account.</p>
+    </div>
+</body>
+</html>

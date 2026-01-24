@@ -11,7 +11,7 @@ from typing import Dict, Any, Optional
 import sys
 
 # Configuration
-BASE_URL = "http://localhost:8000/api/v1"
+BASE_URL = "http://localhost:8000/api/accounts"
 SWAGGER_URL = "http://localhost:8000/api/docs/"
 
 class Colors:

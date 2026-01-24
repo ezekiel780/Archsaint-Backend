@@ -54,23 +54,24 @@ python demo.py
 ## 🎯 What This Service Does
 
 ### Authentication Flow
-1. User requests OTP → `POST /api/v1/auth/otp/request/`
-2. OTP sent via email (async task)
-3. User verifies OTP → `POST /api/v1/auth/otp/verify/`
+1. User registers → `POST /api/accounts/register/`
+2. User verifies email → `POST /api/accounts/verify-email/`
+3. User logs in → `POST /api/accounts/login/`
 4. JWT tokens issued on success
 5. All events logged to audit table
 
 ### Safety Features
 - Rate limiting (prevents brute force)
 - Account lockout (after 5 failed attempts)
-- One-time OTP (deleted after use)
+- Email verification with activation codes
 - Concurrent-safe Redis operations
 - Audit trail of all events
 
 ### API Endpoints
-- `POST /api/v1/auth/otp/request/` - Request OTP (202)
-- `POST /api/v1/auth/otp/verify/` - Verify OTP (201, 400, 423)
-- `GET /api/v1/audit/logs/` - View audit logs (200)
+- `POST /api/accounts/register/` - Register user (201)
+- `POST /api/accounts/verify-email/` - Verify email (200)
+- `POST /api/accounts/login/` - Login user (200)
+- `GET /api/accounts/profile/` - Get user profile (200)
 
 ### Services
 - Django (API)
@@ -95,31 +96,27 @@ python demo.py
 ```
 User
   ↓
-POST /api/v1/auth/otp/request/
+POST /api/accounts/register/
   ↓ [RateLimiter checks Redis]
-  ↓ [OTPService generates & stores OTP]
-  ↓ [send_otp_email.delay() queued]
-  ↓ [write_audit_log.delay() queued]
-  ↓ [Celery processes tasks async]
-Returns 202 Accepted
+  ↓ [Generate activation code & send email]
+  ↓ [User account created (inactive)]
+  ↓ [Celery processes email async]
+Returns 201 Created
 
-User receives OTP from email
+User receives activation code from email
   ↓
-POST /api/v1/auth/otp/verify/
-  ↓ [RateLimiter checks attempt count]
-  ↓ [OTPService verifies & deletes]
-  ↓ [User created/updated]
+POST /api/accounts/verify-email/
+  ↓ [Verify activation code]
+  ↓ [Activate user account]
   ↓ [JWT tokens generated]
-  ↓ [write_audit_log.delay() queued]
-Returns 201 Created + JWT
+Returns 200 OK + JWT
 
-User uses JWT token
+User logs in with credentials
   ↓
-GET /api/v1/audit/logs/
-  ↓ [JWT validation]
-  ↓ [Query with filters]
-  ↓ [Paginated results]
-Returns 200 OK
+POST /api/accounts/login/
+  ↓ [Authenticate user]
+  ↓ [JWT tokens generated]
+Returns 200 OK + JWT
 ```
 
 ## 🧪 Testing
@@ -139,7 +136,7 @@ See QUICKSTART.md for curl commands.
 docker-compose logs celery_worker
 ```
 
-## 🐳 Docker Services
+## � Docker Services
 
 | Service | Image | Port | Purpose |
 |---------|-------|------|---------|
@@ -150,7 +147,7 @@ docker-compose logs celery_worker
 
 All in one command: `docker-compose up --build`
 
-## 📁 Project Structure
+## � Project Structure
 
 ```
 django-deployment/
@@ -262,7 +259,7 @@ All 50+ requirements verified ✅
 6. [ ] Customize for your needs
 7. [ ] Deploy to production
 
-## 💡 Key Insights
+## � Key Insights
 
 ### Rate Limiting
 Uses Redis with atomic INCR + EXPIRE operations for thread-safety:

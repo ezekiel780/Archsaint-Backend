@@ -1,287 +1,242 @@
-import os
-from pathlib import Path
 from datetime import timedelta
+from pathlib import Path
+import os  
+import environ
 
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
+# ----------------------------------------
+# ENVIRONMENT
+# ----------------------------------------
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY')
-
-if not SECRET_KEY:
-    raise ValueError("SECRET_KEY environment variable is not set!")
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = bool(int(os.environ.get('DEBUG', 0)))
-
-ALLOWED_HOSTS = []
-
-ALLOWED_HOSTS.extend(
-    host.strip()
-    for host in os.environ.get("ALLOWED_HOSTS", "").split(",")
-    if host.strip()
+env = environ.Env(
+    DEBUG=(bool, False)
 )
+environ.Env.read_env(BASE_DIR / ".env")
 
-# If DEBUG is True and ALLOWED_HOSTS is empty, add localhost for development
-if DEBUG and not ALLOWED_HOSTS:
-    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0']
+# ----------------------------------------
+# SECURITY
+# ----------------------------------------
+SECRET_KEY = env("DJANGO_SECRET_KEY", default="django-insecure-dev-secret-key-change-in-production")
+DEBUG = env("DEBUG")
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
 
-
-# Application definition
-
+# ----------------------------------------
+# INSTALLED APPS
+# ----------------------------------------
 INSTALLED_APPS = [
-    'django.contrib.admin',
-    'django.contrib.auth',
-    'django.contrib.contenttypes',
-    'django.contrib.sessions',
-    'django.contrib.messages',
-    'django.contrib.staticfiles',
-    'rest_framework',
-    'rest_framework.authtoken',
-    'rest_framework_simplejwt',
-    'drf_spectacular',
-    'django_filters',
-    'corsheaders',  # Added for CORS middleware
-    'accounts',
-    'audit',
-    # 'helper',  # ❌ REMOVED - folder doesn't exist
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+
+    # Third-party apps
+    "rest_framework",
+    "rest_framework_simplejwt",           # ← Changed from authtoken
+    "rest_framework_simplejwt.token_blacklist",  # ← Added for logout
+    "corsheaders",
+    "drf_spectacular",                    # ← Added for API documentation
+
+    # My Order Fellow apps
+    "accounts",
+    "helper",
+    "kyc",
+    "orders",
+    "webhooks",
+    "notifications",
 ]
 
+# ----------------------------------------
+# MIDDLEWARE
+# ----------------------------------------
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
-    'django.middleware.common.CommonMiddleware',
-    'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
-    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = 'api.urls'
+ROOT_URLCONF = "api.urls"
 
 TEMPLATES = [
     {
-        'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
-        'APP_DIRS': True,
-        'OPTIONS': {
-            'context_processors': [
-                'django.template.context_processors.debug',
-                'django.template.context_processors.request',
-                'django.contrib.auth.context_processors.auth',
-                'django.contrib.messages.context_processors.messages',
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
             ],
         },
     },
 ]
 
-WSGI_APPLICATION = 'api.wsgi.application'
+WSGI_APPLICATION = "api.wsgi.application"
+ASGI_APPLICATION = "api.asgi.application"
 
-
-# Database
-# https://docs.djangoproject.com/en/6.0/ref/settings/#databases
-
+# ----------------------------------------
+# DATABASE - PostgreSQL
+# ----------------------------------------
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.environ.get('DB_NAME'),
-        'USER': os.environ.get('DB_USER'),
-        'PASSWORD': os.environ.get('DB_PASSWORD'),
-        'HOST': os.environ.get('DB_HOST'),
-        'PORT': os.environ.get('DB_PORT', '5432'),
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": env("DB_NAME"),
+        "USER": env("DB_USER"),
+        "PASSWORD": env("DB_PASSWORD"),
+        "HOST": env("DB_HOST", default="db"),
+        "PORT": env("DB_PORT", default="5432"),
+        "OPTIONS": {
+            "connect_timeout": 10,  # Connection timeout in seconds
+            "options": "-c statement_timeout=30000",  # Query timeout 30 seconds
+        },
+        "CONN_MAX_AGE": 60,  # Keep connections alive for 60 seconds
+        "CONN_HEALTH_CHECKS": True,  # Enable connection health checks
     }
 }
 
-
-# ==================== REDIS CONFIGURATION ====================
-REDIS_URL = os.environ.get('REDIS_URL', 'redis://redis:6379/0')
-
-
-# Password validation
-# https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
+# ----------------------------------------
+# AUTH
+# ----------------------------------------
+AUTH_USER_MODEL = "accounts.CompanyUser"
 
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
-    },
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-
-# Internationalization
-# https://docs.djangoproject.com/en/6.0/topics/i18n/
-
-LANGUAGE_CODE = 'en-us'
-
-TIME_ZONE = 'Africa/Lagos'
-
+# ----------------------------------------
+# INTERNATIONALIZATION
+# ----------------------------------------
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Africa/Lagos"
 USE_I18N = True
-
 USE_TZ = True
 
+# ----------------------------------------
+# STATIC & MEDIA
+# ----------------------------------------
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
-# Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/6.0/howto/static-files/
-
-STATIC_URL = '/static/'
-STATIC_ROOT = '/vol/web/static/'
-
-MEDIA_URL = '/media/'
-MEDIA_ROOT = '/vol/web/media/'
-
-
-# Default primary key field type
-DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-# Custom User Model
-AUTH_USER_MODEL = 'accounts.CustomUser'
-
-
-# ==================== CELERY CONFIGURATION ====================
-CELERY_TIMEZONE = os.environ.get('CELERY_TIMEZONE', 'Africa/Lagos')
-CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://redis:6379/0')
-CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://redis:6379/0')
-CELERY_ACCEPT_CONTENT = ['json']
-CELERY_TASK_SERIALIZER = 'json'
-CELERY_RESULT_SERIALIZER = 'json'
+# ----------------------------------------
+# CELERY + REDIS
+# ----------------------------------------
+CELERY_BROKER_URL = env("REDIS_URL", default="redis://redis:6379/0")
+CELERY_RESULT_BACKEND = env("REDIS_URL", default="redis://redis:6379/0")
+CELERY_TIMEZONE = "Africa/Lagos"
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
+# Django caching via Redis
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": CELERY_RESULT_BACKEND,
+    }
+}
 
-# ==================== CORS CONFIGURATION ====================
-# Allow all origins in development (restrict in production!)
-CORS_ALLOW_ALL_ORIGINS = DEBUG
+# ----------------------------------------
+# REST FRAMEWORK & JWT
+# ----------------------------------------
+REST_USE_JWT = True
 
-# For production, specify allowed origins from environment variable
-if not DEBUG:
-    cors_origins = os.environ.get('CORS_ALLOWED_ORIGINS', '')
-    if cors_origins:
-        CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_origins.split(',')]
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=1),          # ← Changed to 1 hour
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),          # ← Changed to 7 days
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,                            # ← Added
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    "AUTH_HEADER_NAME": "HTTP_AUTHORIZATION",
+    "USER_ID_FIELD": "id",
+    "USER_ID_CLAIM": "user_id",
+    "ALGORITHM": "HS256",                                 # ← Added
+    "SIGNING_KEY": SECRET_KEY,                            # ← Changed (no reverse)
+    "VERIFYING_KEY": None,
+    "AUTH_TOKEN_CLASSES": ("rest_framework_simplejwt.tokens.AccessToken",),
+    "TOKEN_TYPE_CLAIM": "token_type",
+    "JTI_CLAIM": "jti",
+}
 
+REST_FRAMEWORK = {
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+        "rest_framework.renderers.BrowsableAPIRenderer",  # ← Added for API browsing
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",     # ← Changed to authenticated by default
+    ],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",  # ← Added for admin
+    ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",  # ← Added for API documentation
+}
+
+# ----------------------------------------
+# CORS
+# ----------------------------------------
+CORS_ALLOW_ALL_ORIGINS = DEBUG  # Only in development
 CORS_ALLOW_CREDENTIALS = True
 
-
-# ==================== REST FRAMEWORK CONFIGURATION ====================
-REST_FRAMEWORK = {
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',  # ✅ FIXED
-    'PAGE_SIZE': int(os.environ.get('PAGE_SIZE', 10)),
-    'DEFAULT_RENDERER_CLASSES': [
-        'rest_framework.renderers.JSONRenderer',
-        'rest_framework.renderers.BrowsableAPIRenderer',
-    ],
-    'DEFAULT_PARSER_CLASSES': [
-        'rest_framework.parsers.JSONParser',
-        'rest_framework.parsers.FormParser',
-        'rest_framework.parsers.MultiPartParser',
-    ],
-    'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
-        'rest_framework.authentication.SessionAuthentication',
-    ],
-    'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticatedOrReadOnly',
-    ],
-    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
-    'DEFAULT_FILTER_BACKENDS': [
-        'django_filters.rest_framework.DjangoFilterBackend',
-        'rest_framework.filters.OrderingFilter',
-    ],
-    # ❌ REMOVED: 'EXCEPTION_HANDLER': 'apiApp.exception_handlers.custom_exception_handler',
-}
-
-# ==================== DRF-SPECTACULAR CONFIGURATION ====================
-SPECTACULAR_SETTINGS = {
-    'TITLE': 'OTP Authentication API',
-    'DESCRIPTION': 'Email-based OTP authentication service with JWT issuance, rate limiting, and audit logging.',
-    'VERSION': '1.0.0',
-    'SERVE_PERMISSIONS': ['rest_framework.permissions.AllowAny'],
-    'AUTHENTICATION_FLOWS': {
-        'bearer': {
-            'type': 'http',
-            'scheme': 'bearer',
-        }
-    },
-    'SWAGGER_UI_SETTINGS': {
-        'deepLinking': True,
-        'persistAuthorizationToken': True,
-        'displayOperationId': True,
-    },
-}
-
-# ==================== JWT CONFIGURATION ====================
-SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
-    'ALGORITHM': 'HS256',
-    'SIGNING_KEY': SECRET_KEY,
-    'AUTH_HEADER_TYPES': ('Bearer',),
-    'AUTH_COOKIE': 'access_token',
-    'AUTH_COOKIE_REFRESH': 'refresh_token',
-    'AUTH_COOKIE_SECURE': not DEBUG,  # True in production
-    'AUTH_COOKIE_HTTP_ONLY': True,
-    'AUTH_COOKIE_SAMESITE': 'Lax',
-    'AUTH_COOKIE_PATH': '/',
-}
-
-
-# ==================== LOGGING CONFIGURATION ====================
-LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'formatters': {
-        'verbose': {
-            'format': '{levelname} {asctime} {module} {message}',
-            'style': '{',
-        },
-    },
-    'handlers': {
-        'console': {
-            'class': 'logging.StreamHandler',
-            'formatter': 'verbose',
-        },
-    },
-    'root': {
-        'handlers': ['console'],
-        'level': os.environ.get('LOG_LEVEL', 'INFO'),
-    },
-    'loggers': {
-        'django': {
-            'handlers': ['console'],
-            'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
-            'propagate': False,
-        },
-        'celery': {
-            'handlers': ['console'],
-            'level': os.environ.get('CELERY_LOG_LEVEL', 'INFO'),
-            'propagate': False,
-        },
-    },
-}
-
-
-# ==================== SECURITY SETTINGS ====================
+# For production, specify allowed origins:
 if not DEBUG:
-    # Production security settings
-    SECURE_SSL_REDIRECT = bool(int(os.environ.get('SECURE_SSL_REDIRECT', 1)))
-    SESSION_COOKIE_SECURE = bool(int(os.environ.get('SESSION_COOKIE_SECURE', 1)))
-    CSRF_COOKIE_SECURE = bool(int(os.environ.get('CSRF_COOKIE_SECURE', 1)))
-    SECURE_BROWSER_XSS_FILTER = True
-    SECURE_CONTENT_TYPE_NOSNIFF = True
-    X_FRAME_OPTIONS = 'DENY'
-    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', 31536000))
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
+    CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 
-    
+# ----------------------------------------
+# EMAIL
+# ----------------------------------------
+# Check if SMTP settings are configured
+EMAIL_HOST = env("EMAIL_HOST", default=None)
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default=None)
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default=None)
+
+if EMAIL_HOST and EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
+    # SMTP settings are configured - use real email
+    EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
+    EMAIL_PORT = env("EMAIL_PORT", default=587)
+    EMAIL_USE_TLS = env("EMAIL_USE_TLS", default=True)
+    EMAIL_USE_SSL = env("EMAIL_USE_SSL", default=False)
+elif DEBUG:
+    # Development: Print emails to console
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+else:
+    # Production fallback: Use SMTP (will fail if not configured)
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_PORT = env("EMAIL_PORT", default=587)
+    EMAIL_USE_TLS = env("EMAIL_USE_TLS", default=True)
+    EMAIL_USE_SSL = env("EMAIL_USE_SSL", default=False)
+
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@myorderfellow.com")
+
+# ----------------------------------------
+# DRF SPECTACULAR SETTINGS
+# ----------------------------------------
+SPECTACULAR_SETTINGS = {
+    "TITLE": "My Order Fellow API",
+    "DESCRIPTION": "API documentation for My Order Fellow application",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "ENUM_NAME_OVERRIDES": {
+        "OrderStatusEnum": "orders.models.Order.OrderStatus",
+        "PaymentStatusEnum": "orders.models.Order.PaymentStatus",
+        "KYCStatusEnum": "kyc.models.KYCStatus",
+        "WebhookEventStatusEnum": "webhooks.models.WebhookEvent.EventStatus",
+    },
+}
+
+# ----------------------------------------
+# OTHER SETTINGS
+# ----------------------------------------
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

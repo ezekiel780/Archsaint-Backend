@@ -1,119 +1,221 @@
 from rest_framework import serializers
-from django.contrib.auth import get_user_model
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-
-User = get_user_model()
-
-
-# ============================================================================
-# OTP FLOW SERIALIZERS
-# ============================================================================
-
-class OTPRequestSerializer(serializers.Serializer):
-    """Serializer for OTP request endpoint"""
-    email = serializers.EmailField(required=True)
-    
-    def validate_email(self, value):
-        """Validate email format"""
-        return value.lower()
+from django.contrib.auth.password_validation import validate_password
+from django.core.validators import EmailValidator
+from drf_spectacular.utils import extend_schema_field
+from accounts.models import CompanyUser
 
 
-class OTPVerifySerializer(serializers.Serializer):
-    """Serializer for OTP verification endpoint"""
-    email = serializers.EmailField(required=True)
-    otp = serializers.CharField(max_length=6, min_length=6, required=True)
-    
-    def validate_email(self, value):
-        return value.lower()
-    
-    def validate_otp(self, value):
-        """Validate OTP contains only digits"""
-        if not value.isdigit():
-            raise serializers.ValidationError("OTP must contain only digits")
-        return value
+class CompanyRegistrationSerializer(serializers.Serializer):
+    """Serializer for company registration"""
+    company_name = serializers.CharField(
+        max_length=255,
+        required=True,
+        help_text="Official company name"
+    )
+    email = serializers.EmailField(
+        required=True,
+        validators=[EmailValidator()],
+        help_text="Company business email"
+    )
+    password = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        validators=[validate_password],
+        help_text="Strong password (min 8 characters)"
+    )
+    password_confirm = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        help_text="Confirm password"
+    )
+    first_name = serializers.CharField(
+        max_length=80,
+        required=False,
+        allow_blank=True,
+        help_text="Contact person first name"
+    )
+    last_name = serializers.CharField(
+        max_length=80,
+        required=False,
+        allow_blank=True,
+        help_text="Contact person last name"
+    )
+
+    def validate(self, data):
+        """Validate that passwords match"""
+        if data.get('password') != data.get('password_confirm'):
+            raise serializers.ValidationError({
+                'password_confirm': 'Passwords do not match.'
+            })
+        return data
 
 
-class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
-    """Custom JWT token serializer"""
-    
-    @classmethod
-    def get_token(cls, user):
-        token = super().get_token(user)
-        token['email'] = user.email
-        return token
+class EmailVerificationSerializer(serializers.Serializer):
+    """Serializer for email verification"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
+    code = serializers.CharField(
+        max_length=6,
+        min_length=6,
+        required=True,
+        help_text="6-digit verification code sent to email"
+    )
 
 
-class TokenResponseSerializer(serializers.Serializer):
-    """Serializer for token response"""
-    access = serializers.CharField()
-    refresh = serializers.CharField()
-    user = serializers.SerializerMethodField()
-    
-    def get_user(self, obj):
-        return UserSerializer(obj.get('user')).data
-
-
-class UserSerializer(serializers.ModelSerializer):
-    """Basic user serializer"""
-    class Meta:
-        model = User
-        fields = ['id', 'email', 'first_name', 'last_name', 'is_active', 'date_joined']
-        read_only_fields = ['id', 'date_joined']
-
-
-# ============================================================================
-# LEGACY SERIALIZERS (kept for backward compatibility if needed)
-# ============================================================================
-
-class UserRegistrationSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, required=True)
-    password2 = serializers.CharField(write_only=True, required=True)
-
-    class Meta:
-        model = User
-        fields = ['email', 'password', 'password2', 'first_name', 'last_name']
-
-    def validate(self, attrs):
-        if attrs['password'] != attrs['password2']:
-            raise serializers.ValidationError({'password': 'Passwords must match.'})
-        return attrs
-
-    def create(self, validated_data):
-        validated_data.pop('password2')
-        password = validated_data.pop('password')
-        user = User(**validated_data)
-        user.set_password(password)
-        user.save()
-        return user
+class ResendVerificationSerializer(serializers.Serializer):
+    """Serializer for resending verification code"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
 
 
 class LoginSerializer(serializers.Serializer):
-    email = serializers.EmailField(required=True)
-    password = serializers.CharField(required=True, write_only=True)
+    """Serializer for user login"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
+    password = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        help_text="Account password"
+    )
 
 
-class UserDetailSerializer(serializers.ModelSerializer):
+class LogoutSerializer(serializers.Serializer):
+    """Serializer for logout"""
+    refresh = serializers.CharField(
+        required=True,
+        help_text="Refresh token to blacklist"
+    )
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """Serializer for password change"""
+    old_password = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        help_text="Current password"
+    )
+    new_password = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        validators=[validate_password],
+        help_text="New password (min 8 characters)"
+    )
+    new_password_confirm = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        help_text="Confirm new password"
+    )
+
+    def validate(self, data):
+        """Validate that new passwords match"""
+        if data.get('new_password') != data.get('new_password_confirm'):
+            raise serializers.ValidationError({
+                'new_password_confirm': 'Passwords do not match.'
+            })
+        return data
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    """Serializer for password reset request"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
+
+
+class PasswordResetVerifySerializer(serializers.Serializer):
+    """Serializer for verifying password reset code"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
+    code = serializers.CharField(
+        max_length=6,
+        min_length=6,
+        required=True,
+        help_text="6-digit reset code sent to email"
+    )
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """Serializer for confirming password reset"""
+    email = serializers.EmailField(
+        required=True,
+        help_text="Registered email address"
+    )
+    reset_token = serializers.CharField(
+        required=True,
+        help_text="Reset token from verification step"
+    )
+    new_password = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        validators=[validate_password],
+        help_text="New password (min 8 characters)"
+    )
+    new_password_confirm = serializers.CharField(
+        write_only=True,
+        required=True,
+        style={'input_type': 'password'},
+        help_text="Confirm new password"
+    )
+
+    def validate(self, data):
+        """Validate that passwords match"""
+        if data.get('new_password') != data.get('new_password_confirm'):
+            raise serializers.ValidationError({
+                'new_password_confirm': 'Passwords do not match.'
+            })
+        return data
+
+
+class ProfileUpdateSerializer(serializers.Serializer):
+    """Serializer for updating user profile"""
+    company_name = serializers.CharField(
+        max_length=255,
+        required=False,
+        help_text="Official company name"
+    )
+    first_name = serializers.CharField(
+        max_length=80,
+        required=False,
+        allow_blank=True,
+        help_text="Contact person first name"
+    )
+    last_name = serializers.CharField(
+        max_length=80,
+        required=False,
+        allow_blank=True,
+        help_text="Contact person last name"
+    )
+
+
+class CompanyUserSerializer(serializers.ModelSerializer):
+    """Serializer for company user output"""
+    can_use_webhooks = serializers.SerializerMethodField()
+
     class Meta:
-        model = User
-        fields = ['id', 'email', 'first_name', 'last_name', 'date_joined']
-        read_only_fields = ['id', 'date_joined']
+        model = CompanyUser
+        fields = [
+            'id', 'email', 'company_name', 'first_name', 'last_name',
+            'is_kyc_submitted', 'is_kyc_approved', 'can_use_webhooks',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
 
-
-class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(required=True, write_only=True)
-    new_password = serializers.CharField(required=True, write_only=True)
-    new_password2 = serializers.CharField(required=True, write_only=True)
-
-    def validate(self, attrs):
-        if attrs['new_password'] != attrs['new_password2']:
-            raise serializers.ValidationError({'new_password': 'Passwords must match.'})
-        return attrs
-
-    def validate_old_password(self, value):
-        user = self.context['request'].user
-        if not user.check_password(value):
-            raise serializers.ValidationError("Old password is incorrect.")
-        return value
-
-
-
+    @extend_schema_field(serializers.BooleanField)
+    def get_can_use_webhooks(self, obj):
+        return obj.can_use_webhooks()

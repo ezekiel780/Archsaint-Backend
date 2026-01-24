@@ -18,9 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get purge -y --auto-remove build-essential gcc && \
     rm -rf /var/lib/apt/lists/* && \
     adduser --disabled-password --gecos "" app && \
-    mkdir -p /home/app/app/staticfiles /home/app/app/mediafiles /vol /vol/web && \
+    mkdir -p /api/staticfiles /api/media /vol /vol/web && \
     chown -R app:app /home/app /vol /Scripts /api && \
-    chmod -R 755 /vol /Scripts && \
+    chmod -R 755 /vol /Scripts /api/staticfiles /api/media && \
     chmod +x /Scripts/*.sh
 
 ENV PATH="/py/bin:$PATH"
