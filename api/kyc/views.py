@@ -388,3 +388,4 @@ class KYCStatsView(APIView):
                 'approval_rate': round((approved_count / total_submissions * 100), 1) if total_submissions > 0 else 0
             }
         )
+    

@@ -11,5 +11,4 @@ class OrdersConfig(AppConfig):
         Perform initialization tasks when the app is ready.
         This is called when Django starts.
         """
-        # Import signals here to ensure they're registered
-        # from . import signals  # Uncomment when signals are added
+        

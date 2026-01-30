@@ -313,3 +313,4 @@ class OrderAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         """Restrict deletion to superusers only"""
         return request.user.is_superuser
+    

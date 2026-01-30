@@ -198,3 +198,4 @@ class KYCReviewHistory(models.Model):
 
     def __str__(self):
         return f"{self.action} by {self.reviewer} on {self.created_at}"
+    

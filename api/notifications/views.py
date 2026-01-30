@@ -202,3 +202,4 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
                 {'error': f'Retry failed: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        

@@ -67,3 +67,4 @@ class NotificationTemplateTestSerializer(serializers.Serializer):
         if not isinstance(value, dict):
             raise serializers.ValidationError("Context must be a dictionary")
         return value
+    

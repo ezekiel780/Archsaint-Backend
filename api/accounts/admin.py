@@ -43,4 +43,4 @@ class ActivationCodeAdmin(admin.ModelAdmin):
     search_fields = ('user__email', 'code')
     readonly_fields = ('code', 'count', 'updated_at', 'expiry_date')
     ordering = ('-updated_at',)
-    
+       

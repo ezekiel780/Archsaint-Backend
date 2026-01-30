@@ -129,3 +129,4 @@ class KYCStatsSerializer(serializers.Serializer):
     rejected = serializers.IntegerField()
     resubmission_required = serializers.IntegerField()
     approval_rate = serializers.FloatField()
+    

@@ -271,3 +271,4 @@ class PasswordResetConfirmView(APIView):
             "Password reset successfully. You can now log in with your new password.",
             200
         )
+    

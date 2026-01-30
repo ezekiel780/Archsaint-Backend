@@ -689,3 +689,4 @@ class DeactivateUserView(APIView):
             f"Deactivate user endpoint - Deactivate user {pk}",
             200
         )
+    

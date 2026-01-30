@@ -27,3 +27,4 @@ def send_a_mail(title, message, to, is_html=False):
         # Log the error in production
         print(f"Failed to send email to {to}: {str(e)}")
         return False
+    

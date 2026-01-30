@@ -53,3 +53,4 @@ class IsWebhookOwnerOrAdmin(permissions.BasePermission):
             return obj.company == request.user
 
         return False
+    

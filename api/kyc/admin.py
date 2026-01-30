@@ -298,3 +298,4 @@ class KYCReviewHistoryAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         """Disable deletion - keep audit trail"""
         return False
+    

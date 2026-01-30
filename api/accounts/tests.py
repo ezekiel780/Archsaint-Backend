@@ -271,3 +271,4 @@ class CompanyProfileAPITest(APITestCase):
         self.assertEqual(response.data['company_name'], 'Test Company Ltd')
         self.assertEqual(response.data['business_email'], 'test@company.com')
         self.assertTrue(response.data['is_email_verified'])
+        

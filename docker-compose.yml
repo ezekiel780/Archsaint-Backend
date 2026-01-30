@@ -59,24 +59,6 @@ services:
         condition: service_healthy
     networks:
       - web
-    develop:
-      watch:
-        # Restart service when Python files change
-        - path: ./api
-          action: sync
-          target: /api
-          ignore:
-            - __pycache__/
-            - "*.pyc"
-            - .git/
-        # Rebuild when requirements change
-        - path: ./requirements.txt
-          action: rebuild
-        - path: ./requirements.pip
-          action: rebuild
-        # Rebuild when Dockerfile changes
-        - path: ./Dockerfile
-          action: rebuild
 
   # Celery Worker
   celery_worker:
@@ -97,16 +79,6 @@ services:
       - web
     networks:
       - web
-    develop:
-      watch:
-        # Restart worker when Python files change
-        - path: ./api
-          action: sync
-          target: /api
-          ignore:
-            - __pycache__/
-            - "*.pyc"
-            - .git/
 
 volumes:
   postgres_data:

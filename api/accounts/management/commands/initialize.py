@@ -97,3 +97,4 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.WARNING(f'Demo company: {company_admin_email} / {company_admin_password}')
         )
+        

@@ -276,3 +276,4 @@ class Order(models.Model):
         elif self.customer_email:
             return self.customer_email.split('@')[0]
         return "Unknown Customer"
+    

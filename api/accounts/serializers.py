@@ -219,3 +219,4 @@ class CompanyUserSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.BooleanField)
     def get_can_use_webhooks(self, obj):
         return obj.can_use_webhooks()
+    

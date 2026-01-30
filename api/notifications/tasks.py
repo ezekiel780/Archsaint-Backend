@@ -395,3 +395,4 @@ def _process_notification_event(event_type, event_data):
 
     except Exception as e:
         logger.error(f"Error processing {event_type} event: {str(e)}")
+        

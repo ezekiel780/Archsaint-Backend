@@ -330,3 +330,4 @@ class NotificationLog(models.Model):
         """Increment retry count"""
         self.retry_count += 1
         self.save(update_fields=['retry_count'])
+        

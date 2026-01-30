@@ -170,3 +170,4 @@ class OrderStatsSerializer(serializers.Serializer):
     orders_by_platform = serializers.DictField()
     recent_orders = serializers.ListField()
     overdue_orders_count = serializers.IntegerField()
+    

@@ -332,3 +332,4 @@ class WebhookConfigurationAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         """Optimize queries by selecting related fields"""
         return super().get_queryset(request).select_related('company', 'created_by')
+    

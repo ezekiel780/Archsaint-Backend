@@ -246,3 +246,4 @@ class WebhookConfiguration(models.Model):
         ).hexdigest()
 
         return hmac.compare_digest(signature, expected_signature)
+    

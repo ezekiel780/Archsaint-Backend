@@ -77,3 +77,4 @@ class WebhookConfigurationCreateSerializer(serializers.ModelSerializer):
         if request and request.user:
             validated_data['created_by'] = request.user
         return super().create(validated_data)
+    

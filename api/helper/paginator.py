@@ -58,3 +58,4 @@ class CustomPagination(PageNumberPagination):
         start_page = max(current_page - 4, 1)
         end_page = min(current_page + 4, self.page.paginator.num_pages)
         return range(start_page, end_page + 1)
+    

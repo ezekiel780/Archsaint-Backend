@@ -309,11 +309,13 @@ class ActivationCode(models.Model):
                 return f"Too many attempts. Please try again in {duration} hours."
         return None
     
-    def generate_activation_code(self):
+    @staticmethod
+    def generate_activation_code():
         """Generate 6-digit activation code"""
         return ''.join(random.choice(string.digits) for _ in range(6))
 
-    def default_expiry_date(self):
+    @staticmethod
+    def default_expiry_date():
         """Default expiry: 10 minutes from now"""
         return timezone.now() + timedelta(minutes=10)
 
@@ -430,3 +432,4 @@ class ActivationCode(models.Model):
         """Mark code as used for password reset"""
         self.verified = True
         self.save(update_fields=['verified'])
+        

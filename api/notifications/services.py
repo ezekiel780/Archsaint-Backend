@@ -290,3 +290,4 @@ def send_company_notification(company, event, context=None):
 
     # Send SMS notification (if enabled)
     service.send_notification(event, 'sms', default_context)
+    
