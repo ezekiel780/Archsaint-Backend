@@ -484,11 +484,8 @@ DEBUG=True
 SECRET_KEY=your-secret-key-here-change-in-production
 ALLOWED_HOSTS=localhost,127.0.0.1
 
-# Database (PostgreSQL - Production)
 DATABASE_URL=postgresql://user:password@localhost:5432/myorderfellow
 
-# Database (SQLite - Development)
-# DATABASE_URL=sqlite:///db.sqlite3
 
 # Redis
 REDIS_URL=redis://localhost:6379/0
