@@ -738,6 +738,6 @@ For support, email support@myorderfellow.com or open an issue on GitHub.
 
 ---
 
-**Built with ❤️ by [Your Team Name]**
+**Built with ❤️ by [Archsaint Team]**
 
 **My Order Fellow** - Making order tracking simple and reliable.
