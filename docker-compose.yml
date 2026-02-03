@@ -47,7 +47,8 @@ services:
       - "8000:8000"
     volumes:
       - ./api:/api
-      - ./data/web:/vol/web
+      - static_volume:/api/staticfiles
+      - media_volume:/api/media
     environment:
       - DB_HOST=${DB_HOST}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL}
@@ -68,7 +69,8 @@ services:
     command: celery -A api worker -l info --concurrency=4
     volumes:
       - ./api:/api
-      - ./data/web:/vol/web
+      - static_volume:/api/staticfiles
+      - media_volume:/api/media
     environment:
       - DB_HOST=${DB_HOST}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL}
@@ -83,7 +85,10 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  static_volume:
+  media_volume:
 
 networks:
   web:
     driver: bridge
+    

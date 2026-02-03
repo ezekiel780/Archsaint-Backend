@@ -38,7 +38,6 @@ class KYCDocumentAdmin(admin.ModelAdmin):
     ]
 
     readonly_fields = [
-        'user',
         'submitted_at',
         'reviewed_at',
         'reviewed_by',
@@ -53,13 +52,9 @@ class KYCDocumentAdmin(admin.ModelAdmin):
         ('Business Information', {
             'fields': (
                 'business_registration_number',
-                'tin_number',
                 'business_name',
                 'business_type',
-                'business_address',
-                'business_phone',
-                'business_email',
-                'business_website'
+                'business_address'
             )
         }),
         ('Contact Person', {

@@ -52,6 +52,7 @@ INSTALLED_APPS = [
 # ----------------------------------------
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # ← Added for static files serving
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -130,6 +131,16 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
+# WhiteNoise configuration for static files
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",  # ← Changed: removed Manifest to fix FileNotFoundError
+    },
+}
+
 # ----------------------------------------
 # CELERY + REDIS
 # ----------------------------------------
@@ -172,27 +183,54 @@ SIMPLE_JWT = {
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
-        "rest_framework.renderers.BrowsableAPIRenderer",  # ← Added for API browsing
+        "rest_framework.renderers.BrowsableAPIRenderer", 
     ],
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticated",     # ← Changed to authenticated by default
+        "rest_framework.permissions.IsAuthenticated",    
     ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
-        "rest_framework.authentication.SessionAuthentication",  # ← Added for admin
+        "rest_framework.authentication.SessionAuthentication",  
     ],
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",  # ← Added for API documentation
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",  
 }
 
 # ----------------------------------------
 # CORS
 # ----------------------------------------
-CORS_ALLOW_ALL_ORIGINS = DEBUG  # Only in development
 CORS_ALLOW_CREDENTIALS = True
 
-# For production, specify allowed origins:
-if not DEBUG:
+if DEBUG:
+    CORS_ALLOW_ALL_ORIGINS = True
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+else:
+    CORS_ALLOW_ALL_ORIGINS = False
     CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
+
+# ----------------------------------------
+# CSRF
+# ----------------------------------------
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+])
+
+if DEBUG:
+    CSRF_COOKIE_SECURE = False
+    CSRF_COOKIE_HTTPONLY = False
+    SESSION_COOKIE_SECURE = False
+else:
+    # Production: Secure cookies
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SECURE = True
 
 # ----------------------------------------
 # EMAIL
@@ -212,7 +250,7 @@ elif DEBUG:
     # Development: Print emails to console
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 else:
-    # Production fallback: Use SMTP (will fail if not configured)
+    
     EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     EMAIL_PORT = env("EMAIL_PORT", default=587)
     EMAIL_USE_TLS = env("EMAIL_USE_TLS", default=True)
@@ -220,9 +258,6 @@ else:
 
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@myorderfellow.com")
 
-# ----------------------------------------
-# DRF SPECTACULAR SETTINGS
-# ----------------------------------------
 SPECTACULAR_SETTINGS = {
     "TITLE": "My Order Fellow API",
     "DESCRIPTION": "API documentation for My Order Fellow application",
@@ -236,7 +271,5 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-# ----------------------------------------
-# OTHER SETTINGS
-# ----------------------------------------
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
