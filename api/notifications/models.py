@@ -14,6 +14,7 @@ class NotificationType(models.TextChoices):
 class NotificationEvent(models.TextChoices):
     """Events that trigger notifications"""
     ORDER_CREATED = 'order_created', 'Order Created'
+    TRACKING_ACTIVATED = 'tracking_activated', 'Tracking Activated'
     ORDER_STATUS_UPDATE = 'order_status_update', 'Order Status Update'
     ORDER_DELIVERED = 'order_delivered', 'Order Delivered'
     ORDER_CANCELLED = 'order_cancelled', 'Order Cancelled'

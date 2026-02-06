@@ -276,4 +276,105 @@ class Order(models.Model):
         elif self.customer_email:
             return self.customer_email.split('@')[0]
         return "Unknown Customer"
+
+    def add_status_history(self, status=None, note="", source="system", timestamp=None):
+        """Record a status change for audit/history."""
+        if status is None:
+            status = self.order_status
+        if timestamp is None:
+            timestamp = timezone.now()
+        OrderStatusHistory.objects.create(
+            order=self,
+            status=status,
+            note=note,
+            source=source,
+            timestamp=timestamp
+        )
+
+    @staticmethod
+    def is_valid_status_transition(old_status, new_status):
+        """
+        Enforce supported status flow:
+        PENDING -> IN_TRANSIT -> OUT_FOR_DELIVERY -> DELIVERED
+        Allow CANCELLED/REFUNDED from any state.
+        """
+        if old_status == new_status:
+            return True
+
+        if new_status in [Order.OrderStatus.CANCELLED, Order.OrderStatus.REFUNDED]:
+            return True
+
+        flow = [
+            Order.OrderStatus.PENDING,
+            Order.OrderStatus.IN_TRANSIT,
+            Order.OrderStatus.OUT_FOR_DELIVERY,
+            Order.OrderStatus.DELIVERED,
+        ]
+
+        if old_status in flow and new_status in flow:
+            return flow.index(new_status) == flow.index(old_status) + 1
+
+        return False
+
+
+class OrderStatusHistory(models.Model):
+    """
+    Historical record of order status changes for audit and tracking.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='status_history'
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Order.OrderStatus.choices
+    )
+    timestamp = models.DateTimeField(default=timezone.now)
+    note = models.TextField(blank=True, default="")
+    source = models.CharField(
+        max_length=30,
+        default="system",
+        help_text="Source of status change (system/webhook/manual)"
+    )
+
+    class Meta:
+        db_table = 'order_status_history'
+        ordering = ['-timestamp']
+        indexes = [
+            models.Index(fields=['order', 'timestamp']),
+            models.Index(fields=['status']),
+        ]
+        verbose_name = 'Order Status History'
+        verbose_name_plural = 'Order Status History'
+
+    def __str__(self):
+        return f"{self.order.order_id} - {self.status} @ {self.timestamp}"
+
+
+class TrackingSubscription(models.Model):
+    """
+    Tracks whether an order has active tracking for notifications.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='tracking_subscription'
+    )
+    active = models.BooleanField(default=True)
+    activated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'tracking_subscriptions'
+        ordering = ['-activated_at']
+        verbose_name = 'Tracking Subscription'
+        verbose_name_plural = 'Tracking Subscriptions'
+
+    def __str__(self):
+        return f"Tracking for {self.order.order_id} ({'active' if self.active else 'inactive'})"
     

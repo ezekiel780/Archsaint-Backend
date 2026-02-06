@@ -7,7 +7,8 @@ This guide explains how to properly set up and use the webhook endpoints in My O
 My Order Fellow provides two webhook endpoints for receiving order data from e-commerce platforms:
 
 1. **Orders Webhook** (`/orders/webhook/`) - Simple webhook for order data
-2. **Webhooks App** (`/webhooks/{company_id}/{platform}/`) - Advanced webhook with configuration management
+2. **Orders Status Webhook** (`/orders/status-webhook/`) - Status updates only
+3. **Webhooks App** (`/webhooks/{company_id}/{platform}/`) - Advanced webhook with configuration management
 
 ## Authentication
 
@@ -18,7 +19,9 @@ Both webhook endpoints require signature authentication for security.
 The orders webhook uses a simple signature-based authentication:
 
 - **Header**: `X-Webhook-Signature`
-- **Value**: The company's webhook secret key
+- **Header**: `X-Company-ID`
+- **Value**: The company's UUID
+- **Value**: HMAC-SHA256 signature of the raw request body using the company's webhook secret key
 - **Algorithm**: HMAC-SHA256
 
 #### Getting Your Webhook Secret
@@ -48,7 +51,8 @@ The webhooks app supports platform-specific signatures:
 **Headers**:
 ```
 Content-Type: application/json
-X-Webhook-Signature: your_webhook_secret_here
+X-Company-ID: your_company_uuid_here
+X-Webhook-Signature: hmac_sha256_signature_here
 ```
 
 **Request Body**:
@@ -99,6 +103,30 @@ X-Hub-Signature-256: github_hmac_signature_here
 
 **Request Body**: Platform-specific payload
 
+### 2. Orders Status Webhook
+
+**URL**: `http://127.0.0.1:8000/orders/status-webhook/`
+
+**Method**: `POST`
+
+**Headers**:
+```
+Content-Type: application/json
+X-Company-ID: your_company_uuid_here
+X-Webhook-Signature: hmac_sha256_signature_here
+```
+
+**Request Body**:
+```json
+{
+  "order_id": "ORD-12345",
+  "platform": "shopify",
+  "order_status": "in_transit",
+  "status_timestamp": "2024-01-01T12:00:00Z",
+  "status_note": "Package scanned at Lagos hub"
+}
+```
+
 This script will:
 - Show available webhook secrets
 - Test the orders webhook with valid signature
@@ -109,6 +137,7 @@ This script will:
 ```bash
 # Replace with your actual webhook secret
 WEBHOOK_SECRET="your_webhook_secret_here"
+COMPANY_ID="your_company_uuid_here"
 
 # Generate signature (optional, the test script can do this)
 echo -n '{"order_id":"TEST-123","platform":"shopify","customer_name":"Test","customer_email":"test@example.com","total_amount":99.99,"order_status":"pending","payment_status":"pending"}' | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET"
@@ -116,7 +145,8 @@ echo -n '{"order_id":"TEST-123","platform":"shopify","customer_name":"Test","cus
 # Make the request
 curl -X POST http://127.0.0.1:8000/orders/webhook/ \
   -H "Content-Type: application/json" \
-  -H "X-Webhook-Signature: $WEBHOOK_SECRET" \
+  -H "X-Company-ID: $COMPANY_ID" \
+  -H "X-Webhook-Signature: <signature_from_openssl>" \
   -d '{
     "order_id": "TEST-123",
     "platform": "shopify",
@@ -134,7 +164,8 @@ curl -X POST http://127.0.0.1:8000/orders/webhook/ \
 2. Set URL to `http://127.0.0.1:8000/orders/webhook/`
 3. Add headers:
    - `Content-Type: application/json`
-   - `X-Webhook-Signature: your_webhook_secret`
+   - `X-Company-ID: your_company_uuid`
+   - `X-Webhook-Signature: hmac_sha256_signature`
 4. Set body to raw JSON with your order data
 5. Send the request
 
@@ -142,11 +173,12 @@ curl -X POST http://127.0.0.1:8000/orders/webhook/ \
 
 ### "Missing webhook signature" Error
 
-**Cause**: The `X-Webhook-Signature` header is missing or empty.
+**Cause**: The `X-Webhook-Signature` or `X-Company-ID` header is missing or empty.
 
 **Solution**: Include the webhook secret in the header:
 ```
-X-Webhook-Signature: your_webhook_secret_here
+X-Company-ID: your_company_uuid_here
+X-Webhook-Signature: hmac_sha256_signature_here
 ```
 
 ### "Invalid webhook signature" Error

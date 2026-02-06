@@ -205,6 +205,22 @@ def send_order_created_notifications(order_id):
 
 
 @shared_task
+def send_tracking_activated_notifications(order_id):
+    """
+    Send notifications when tracking is activated for an order.
+    """
+    try:
+        order = Order.objects.get(id=order_id)
+        logger.info(f"Sending tracking activated notifications for {order.order_id}")
+        from .services import send_order_notification
+        send_order_notification(order, 'tracking_activated')
+    except Order.DoesNotExist:
+        logger.error(f"Order {order_id} not found for tracking activation notification")
+    except Exception as e:
+        logger.error(f"Error sending tracking activation notifications for {order_id}: {str(e)}")
+
+
+@shared_task
 def send_payment_failed_notifications(order_id, failure_reason=None):
     """
     Send notifications when payment fails.
@@ -363,6 +379,7 @@ def _process_notification_event(event_type, event_data):
             order_id = event_data.get('order_id')
             if order_id:
                 send_order_created_notifications.delay(order_id)
+                send_tracking_activated_notifications.delay(order_id)
 
         elif event_type == 'order_status_changed':
             order_id = event_data.get('order_id')

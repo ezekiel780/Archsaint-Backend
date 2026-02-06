@@ -20,4 +20,5 @@ urlpatterns = [
 
     # Webhook endpoint
     path('webhook/', views.order_webhook_view, name='order-webhook'),
+    path('status-webhook/', views.order_status_webhook_view, name='order-status-webhook'),
 ]

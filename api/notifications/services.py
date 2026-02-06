@@ -1,7 +1,7 @@
 import logging
 from django.core.mail import send_mail as django_send_mail
 from django.conf import settings
-from .models import NotificationLog, NotificationTemplate, NotificationPreference
+from .models import NotificationLog, NotificationTemplate, NotificationPreference, NotificationType, NotificationEvent
 
 logger = logging.getLogger(__name__)
 
@@ -258,11 +258,48 @@ def send_order_notification(order, event, context=None):
     if context:
         default_context.update(context)
 
-    # Send email notification
+    # Send email/SMS notifications to the company (preferences apply)
     service.send_notification(event, 'email', default_context, order)
-
-    # Send SMS notification (if enabled)
     service.send_notification(event, 'sms', default_context, order)
+
+    # Always notify end customer by email if available
+    customer_email = order.customer_email
+    if customer_email:
+        subject_map = {
+            'order_created': f"Order {order.order_id} confirmed",
+            'tracking_activated': f"Tracking activated for order {order.order_id}",
+            'order_status_update': f"Order {order.order_id} status update",
+            'order_delivered': f"Order {order.order_id} delivered",
+            'order_cancelled': f"Order {order.order_id} cancelled",
+            'order_refunded': f"Order {order.order_id} refunded",
+            'payment_failed': f"Payment issue for order {order.order_id}",
+        }
+        subject = subject_map.get(event, f"Order {order.order_id} update")
+        message = (
+            f"Hello {order.get_customer_display_name()},\n\n"
+            f"Your order {order.order_id} is now {order.get_order_status_display()}.\n"
+            f"Total: {order.total_amount} {order.currency}\n\n"
+            "Thank you for shopping with us."
+        )
+
+        # Log notification
+        log = NotificationLog.objects.create(
+            company=order.company,
+            order=order,
+            template=None,
+            event=event,
+            notification_type=NotificationType.EMAIL,
+            recipient=customer_email,
+            subject=subject,
+            message=message,
+            context_data=default_context
+        )
+
+        success = EmailService.send_email(customer_email, subject, message, is_html=False)
+        if success:
+            log.mark_as_sent()
+        else:
+            log.mark_as_failed("Email service returned failure")
 
 
 def send_company_notification(company, event, context=None):

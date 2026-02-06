@@ -74,11 +74,14 @@ def process_webhook(webhook_event_id):
 def _process_order_webhook(webhook_event):
     """Process an order creation webhook"""
     try:
-        order_service = OrderService(webhook_event.company)
         order_data = _normalize_order_data(webhook_event.payload, webhook_event.platform)
 
         # Create or update order
-        order = order_service.create_or_update_order(order_data)
+        order, _created, _old_status = OrderService.create_or_update_order(
+            webhook_event.company,
+            order_data,
+            source="webhook"
+        )
 
         webhook_event.mark_as_processed(
             processed_data=order_data,
@@ -92,11 +95,14 @@ def _process_order_webhook(webhook_event):
 def _process_order_update_webhook(webhook_event):
     """Process an order update webhook"""
     try:
-        order_service = OrderService(webhook_event.company)
         order_data = _normalize_order_data(webhook_event.payload, webhook_event.platform)
 
         # Update existing order
-        order = order_service.create_or_update_order(order_data)
+        order, _created, _old_status = OrderService.create_or_update_order(
+            webhook_event.company,
+            order_data,
+            source="webhook"
+        )
 
         webhook_event.mark_as_processed(
             processed_data=order_data,
@@ -126,7 +132,7 @@ def _normalize_shopify_order(order_data):
         'platform_data': order_data,
         'customer_email': order_data.get('email'),
         'customer_name': order_data.get('customer', {}).get('first_name', '') + ' ' + order_data.get('customer', {}).get('last_name', ''),
-        'order_status': 'confirmed',  # Shopify orders are confirmed when created
+        'order_status': 'pending',
         'payment_status': 'paid' if order_data.get('financial_status') == 'paid' else 'pending',
         'subtotal': float(order_data.get('subtotal_price', 0)),
         'tax_amount': float(order_data.get('total_tax', 0)),
@@ -143,6 +149,15 @@ def _normalize_shopify_order(order_data):
 
 def _normalize_woocommerce_order(order_data):
     """Normalize WooCommerce order data"""
+    status_map = {
+        'processing': 'pending',
+        'completed': 'delivered',
+        'on-hold': 'pending',
+        'cancelled': 'cancelled',
+        'refunded': 'refunded',
+        'failed': 'pending'
+    }
+    normalized_status = status_map.get(order_data.get('status', 'pending'), 'pending')
     return {
         'order_id': str(order_data.get('id')),
         'platform_order_id': str(order_data.get('id')),
@@ -150,7 +165,7 @@ def _normalize_woocommerce_order(order_data):
         'platform_data': order_data,
         'customer_email': order_data.get('billing', {}).get('email'),
         'customer_name': order_data.get('billing', {}).get('first_name', '') + ' ' + order_data.get('billing', {}).get('last_name', ''),
-        'order_status': order_data.get('status', 'pending'),
+        'order_status': normalized_status,
         'payment_status': 'paid' if order_data.get('payment_method') else 'pending',
         'subtotal': float(order_data.get('subtotal', 0)),
         'tax_amount': float(order_data.get('total_tax', 0)),

@@ -4,9 +4,10 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.conf import settings
 from rest_framework import viewsets, status
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.throttling import ScopedRateThrottle
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from orders.models import Order
 from orders.services import OrderService
@@ -182,6 +183,7 @@ class WebhookConfigurationViewSet(viewsets.ModelViewSet):
 )
 @api_view(['POST'])
 @permission_classes([])  # No authentication required for webhook endpoints
+@throttle_classes([ScopedRateThrottle])
 def webhook_receiver(request, company_id, platform):
     """
     Generic webhook receiver endpoint.
@@ -191,6 +193,13 @@ def webhook_receiver(request, company_id, platform):
     try:
         # Get the company
         company = get_object_or_404(CompanyUser, id=company_id)
+
+        # Enforce KYC approval for webhook usage
+        if not company.can_use_webhooks():
+            return Response(
+                {'error': 'Company not authorized to receive webhooks'},
+                status=status.HTTP_403_FORBIDDEN
+            )
 
         # Get webhook configuration
         try:
@@ -211,8 +220,16 @@ def webhook_receiver(request, company_id, platform):
         headers = dict(request.headers)
         signature = headers.get('X-Hub-Signature-256') or headers.get('X-Shopify-Hmac-SHA256')
 
-        # Validate signature if provided
-        if signature and not config.validate_signature(payload, signature):
+        # Signature is required
+        if not signature:
+            logger.warning(f"Missing webhook signature for company {company_id}")
+            return Response(
+                {'error': 'Missing signature'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        # Validate signature
+        if not config.validate_signature(payload, signature):
             logger.warning(f"Invalid webhook signature for company {company_id}")
             return Response(
                 {'error': 'Invalid signature'},
@@ -275,3 +292,7 @@ def _get_client_ip(request):
     else:
         ip = request.META.get('REMOTE_ADDR')
     return ip
+
+
+# Throttle scope for webhook receiver
+webhook_receiver.throttle_scope = 'webhook'

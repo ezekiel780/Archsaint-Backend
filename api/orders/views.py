@@ -1,7 +1,8 @@
 from rest_framework import generics, status, permissions
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.throttling import ScopedRateThrottle
 from drf_spectacular.utils import extend_schema
 from django.db import models
 from django.utils import timezone
@@ -9,12 +10,13 @@ from django.shortcuts import get_object_or_404
 from django.db.models import Count, Sum, Q
 from datetime import timedelta
 
-from .models import Order
+from .models import Order, OrderStatusHistory
 from .serializers import (
     OrderSerializer, OrderCreateSerializer, OrderUpdateSerializer,
-    OrderWebhookSerializer, OrderStatsSerializer
+    OrderWebhookSerializer, OrderStatsSerializer, OrderStatusUpdateWebhookSerializer
 )
 from accounts.models import CompanyUser
+from .services import OrderService
 from helper.paginator import CustomPagination
 
 
@@ -37,7 +39,16 @@ class OrderListCreateView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         """Set company when creating order"""
-        serializer.save(company=self.request.user)
+        order = serializer.save(company=self.request.user)
+
+        # Record history and notify customer
+        order.add_status_history(note="Order created", source="manual")
+        from notifications.tasks import send_order_created_notifications
+        send_order_created_notifications.delay(str(order.id))
+        from notifications.tasks import send_tracking_activated_notifications
+        from .models import TrackingSubscription
+        TrackingSubscription.objects.get_or_create(order=order)
+        send_tracking_activated_notifications.delay(str(order.id))
 
 
 class OrderDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -55,6 +66,16 @@ class OrderDetailView(generics.RetrieveUpdateDestroyAPIView):
         if self.request.method in ['PATCH', 'PUT']:
             return OrderUpdateSerializer
         return OrderSerializer
+
+    def perform_update(self, serializer):
+        """Track status changes and notify customer."""
+        old_status = self.get_object().order_status
+        order = serializer.save()
+
+        if old_status != order.order_status:
+            order.add_status_history(note="Status updated", source="manual")
+            from notifications.tasks import send_order_status_notifications
+            send_order_status_notifications.delay(str(order.id), old_status, order.order_status)
 
 
 @extend_schema(
@@ -109,7 +130,7 @@ class OrderStatsView(APIView):
 
         # Overdue orders count - optimize with exists check first
         overdue_orders_count = orders.filter(
-            Q(order_status__in=[Order.OrderStatus.PENDING, Order.OrderStatus.CONFIRMED]) &
+            Q(order_status__in=[Order.OrderStatus.PENDING]) &
             Q(order_date__lt=timezone.now() - timedelta(days=1))
         ).count()
 
@@ -142,30 +163,27 @@ class OrderStatsView(APIView):
 )
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])  # Webhooks may come from external sources
+@throttle_classes([ScopedRateThrottle])
 def order_webhook_view(request):
     """
     Handle incoming webhooks from e-commerce platforms.
     Authenticates using webhook_secret in header.
     """
-    # Get webhook signature from headers
+    # Get webhook signature and company identifier from headers
     signature = request.headers.get('X-Webhook-Signature')
-    if not signature:
+    company_id = request.headers.get('X-Company-ID')
+    if not signature or not company_id:
         return Response(
-            {'error': 'Missing webhook signature'},
+            {'error': 'Missing webhook signature or company id'},
             status=status.HTTP_401_UNAUTHORIZED
         )
 
-    # Validate serializer first
-    serializer = OrderWebhookSerializer(data=request.data)
-    if not serializer.is_valid():
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    # Find company by webhook secret
+    # Find company by id
     try:
-        company = CompanyUser.objects.get(webhook_secret=signature)
+        company = CompanyUser.objects.get(id=company_id)
     except CompanyUser.DoesNotExist:
         return Response(
-            {'error': 'Invalid webhook signature'},
+            {'error': 'Invalid company id'},
             status=status.HTTP_401_UNAUTHORIZED
         )
 
@@ -176,36 +194,108 @@ def order_webhook_view(request):
             status=status.HTTP_403_FORBIDDEN
         )
 
+    # Validate webhook signature (HMAC)
+    if not company.validate_webhook_signature(signature, request.body):
+        return Response(
+            {'error': 'Invalid webhook signature'},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    # Validate serializer
+    serializer = OrderWebhookSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
     # Extract validated data
     order_data = serializer.validated_data
-    order_id = order_data.pop('order_id')
-    platform = order_data.pop('platform')
-
-    # Try to get existing order or create new one
-    order, created = Order.objects.get_or_create(
-        company=company,
-        order_id=order_id,
-        platform=platform,
-        defaults=order_data
-    )
-
-    if not created:
-        # Update existing order
-        for field, value in order_data.items():
-            setattr(order, field, value)
-        order.save()
-
-    # Record webhook attempt
-    order.record_webhook_attempt(success=True)
-
-    # Trigger any post-webhook processing (notifications, etc.)
-    # This could be implemented later with signals or celery tasks
+    try:
+        order, created, _old_status = OrderService.create_or_update_order(
+            company=company,
+            order_data=order_data,
+            source="webhook"
+        )
+    except Exception as e:
+        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         'message': 'Order processed successfully',
         'order_id': str(order.id),
         'created': created
     }, status=status.HTTP_200_OK if not created else status.HTTP_201_CREATED)
+
+
+@extend_schema(
+    summary="Order Status Webhook",
+    description="Receive order status updates from e-commerce platforms via webhook",
+    request=OrderStatusUpdateWebhookSerializer,
+    responses={
+        200: {"description": "Status updated successfully"},
+        400: {"description": "Invalid webhook data"},
+        401: {"description": "Invalid webhook signature"},
+        403: {"description": "Company not authorized for webhooks"},
+        404: {"description": "Order not found"}
+    }
+)
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([ScopedRateThrottle])
+def order_status_webhook_view(request):
+    order_status_webhook_view.throttle_scope = 'webhook'
+
+    signature = request.headers.get('X-Webhook-Signature')
+    company_id = request.headers.get('X-Company-ID')
+    if not signature or not company_id:
+        return Response(
+            {'error': 'Missing webhook signature or company id'},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    try:
+        company = CompanyUser.objects.get(id=company_id)
+    except CompanyUser.DoesNotExist:
+        return Response({'error': 'Invalid company id'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    if not company.can_use_webhooks():
+        return Response(
+            {'error': 'Company not authorized to receive webhooks'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    if not company.validate_webhook_signature(signature, request.body):
+        return Response(
+            {'error': 'Invalid webhook signature'},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    serializer = OrderStatusUpdateWebhookSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    data = serializer.validated_data
+    try:
+        order = Order.objects.get(
+            company=company,
+            order_id=data['order_id'],
+            platform=data['platform']
+        )
+    except Order.DoesNotExist:
+        return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        OrderService.update_order_status(
+            order,
+            data['order_status'],
+            status_note=data.get('status_note', ''),
+            status_timestamp=data.get('status_timestamp', None)
+        )
+    except Exception as e:
+        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({'message': 'Status updated successfully'}, status=status.HTTP_200_OK)
+
+
+# Throttle scope for webhook endpoint
+order_webhook_view.throttle_scope = 'webhook'
 
 
 @extend_schema(
@@ -301,34 +391,23 @@ class OrderTrackingView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        history_qs = OrderStatusHistory.objects.filter(order=order).order_by('-timestamp')
         tracking_history = []
-
-        # Add order creation
-        tracking_history.append({
-            'status': 'Order Created',
-            'timestamp': order.created_at,
-            'description': f'Order {order.order_id} was created'
-        })
-
-        # Add status changes based on available data
-        if order.shipped_date:
+        for item in history_qs:
             tracking_history.append({
-                'status': 'Shipped',
-                'timestamp': order.shipped_date,
-                'description': f'Order shipped{f" via {order.carrier}" if order.carrier else ""}',
-                'tracking_number': order.tracking_number,
-                'carrier': order.carrier
+                'status': item.status,
+                'timestamp': item.timestamp,
+                'note': item.note,
+                'source': item.source
             })
 
-        if order.delivered_date:
+        if not tracking_history:
             tracking_history.append({
-                'status': 'Delivered',
-                'timestamp': order.delivered_date,
-                'description': 'Order delivered successfully'
+                'status': order.order_status,
+                'timestamp': order.created_at,
+                'note': 'Order created',
+                'source': 'system'
             })
-
-        # Sort by timestamp
-        tracking_history.sort(key=lambda x: x['timestamp'], reverse=True)
 
         return Response({
             'order_id': str(order.id),
@@ -386,7 +465,7 @@ class OrderSearchView(generics.ListAPIView):
         overdue = self.request.query_params.get('overdue')
         if overdue == 'true':
             queryset = queryset.filter(
-                Q(order_status__in=[Order.OrderStatus.PENDING, Order.OrderStatus.CONFIRMED]) &
+                Q(order_status__in=[Order.OrderStatus.PENDING]) &
                 Q(order_date__lt=timezone.now() - timedelta(days=1))
             )
 

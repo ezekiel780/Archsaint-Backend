@@ -90,8 +90,14 @@ class OrderUpdateSerializer(serializers.ModelSerializer):
         """Validate update data"""
         instance = self.instance
 
+        if 'order_status' in data:
+            if not Order.is_valid_status_transition(instance.order_status, data['order_status']):
+                raise serializers.ValidationError({
+                    'order_status': f"Invalid status transition: {instance.order_status} -> {data['order_status']}"
+                })
+
         # Prevent updating shipped_date if already set and not shipped
-        if 'shipped_date' in data and instance.shipped_date and instance.order_status != Order.OrderStatus.SHIPPED:
+        if 'shipped_date' in data and instance.shipped_date and instance.order_status != Order.OrderStatus.IN_TRANSIT:
             raise serializers.ValidationError({
                 'shipped_date': 'Cannot modify shipped date for orders that are not shipped.'
             })
@@ -121,6 +127,8 @@ class OrderWebhookSerializer(serializers.Serializer):
         choices=Order.OrderStatus.choices,
         default=Order.OrderStatus.PENDING
     )
+    status_note = serializers.CharField(required=False, allow_blank=True)
+    status_timestamp = serializers.DateTimeField(required=False)
     payment_status = serializers.ChoiceField(
         choices=Order.PaymentStatus.choices,
         default=Order.PaymentStatus.PENDING
@@ -170,4 +178,14 @@ class OrderStatsSerializer(serializers.Serializer):
     orders_by_platform = serializers.DictField()
     recent_orders = serializers.ListField()
     overdue_orders_count = serializers.IntegerField()
+
+
+class OrderStatusUpdateWebhookSerializer(serializers.Serializer):
+    """Serializer for status update webhook payload"""
+
+    order_id = serializers.CharField(max_length=255)
+    platform = serializers.CharField(max_length=100)
+    order_status = serializers.ChoiceField(choices=Order.OrderStatus.choices)
+    status_note = serializers.CharField(required=False, allow_blank=True)
+    status_timestamp = serializers.DateTimeField(required=False)
     

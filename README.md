@@ -286,7 +286,7 @@ my-order-fellow/
 6. **Access the application**
    - API Documentation: http://localhost:8000/api/docs/
    - Admin Dashboard: http://localhost:8000/admin/
-   - API Base URL: http://localhost:8000/api/v1/
+   - API Base URL: http://localhost:8000/
 
 #### **Option 2: Local Development**
 
@@ -345,7 +345,7 @@ my-order-fellow/
 
 ### API Endpoints
 
-#### **Authentication (`/api/v1/accounts/`)**
+#### **Authentication (`/accounts/`)**
 
 | Method | Endpoint | Description | Auth Required |
 |--------|----------|-------------|---------------|
@@ -365,7 +365,7 @@ my-order-fellow/
 | PATCH | `/users/{id}/activate/` | Activate user (Admin) | ✅ 👨‍💼 |
 | PATCH | `/users/{id}/deactivate/` | Deactivate user (Admin) | ✅ 👨‍💼 |
 
-#### **KYC (`/api/v1/kyc/`)**
+#### **KYC (`/kyc/`)**
 
 | Method | Endpoint | Description | Auth Required |
 |--------|----------|-------------|---------------|
@@ -377,7 +377,7 @@ my-order-fellow/
 | GET | `/admin/{id}/` | Get KYC details (Admin) | ✅ 👨‍💼 |
 | POST | `/admin/{id}/review/` | Review KYC (Admin) | ✅ 👨‍💼 |
 
-#### **Orders (`/api/v1/orders/`)**
+#### **Orders (`/orders/`)**
 
 | Method | Endpoint | Description | Auth Required |
 |--------|----------|-------------|---------------|
@@ -386,7 +386,7 @@ my-order-fellow/
 | GET | `/{id}/tracking/` | Get tracking history | ✅ |
 | POST | `/{id}/update-status/` | Update order status | ✅ |
 
-#### **Webhooks (`/api/v1/webhooks/`)**
+#### **Webhooks (`/webhooks/`)**
 
 | Method | Endpoint | Description | Auth Required |
 |--------|----------|-------------|---------------|
@@ -548,17 +548,17 @@ docker-compose exec web coverage report
 3. **Using cURL**
 ```bash
    # Register
-   curl -X POST http://localhost:8000/api/v1/accounts/register/ \
+   curl -X POST http://localhost:8000/accounts/register/ \
      -H "Content-Type: application/json" \
      -d '{"email":"test@example.com","password":"SecurePass123!","password_confirm":"SecurePass123!","company_name":"Test Company"}'
    
    # Login
-   curl -X POST http://localhost:8000/api/v1/accounts/login/ \
+   curl -X POST http://localhost:8000/accounts/login/ \
      -H "Content-Type: application/json" \
      -d '{"email":"test@example.com","password":"SecurePass123!"}'
    
    # Get Profile (with token)
-   curl -X GET http://localhost:8000/api/v1/accounts/profile/ \
+   curl -X GET http://localhost:8000/accounts/profile/ \
      -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```
 

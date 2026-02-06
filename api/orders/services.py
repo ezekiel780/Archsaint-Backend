@@ -2,13 +2,14 @@
 Order services module containing business logic for order processing.
 """
 import logging
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
+from datetime import timedelta
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Sum, Q, Count
 from django.core.exceptions import ValidationError
 
-from .models import Order
+from .models import Order, OrderStatusHistory, TrackingSubscription
 from accounts.models import CompanyUser
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,11 @@ class OrderService:
     """Service class for order business logic"""
 
     @staticmethod
-    def create_order_from_webhook(company: CompanyUser, order_data: Dict[str, Any]) -> Order:
+    def create_or_update_order(
+        company: CompanyUser,
+        order_data: Dict[str, Any],
+        source: str = "webhook"
+    ) -> Tuple[Order, bool, Optional[str]]:
         """
         Create or update an order from webhook data.
 
@@ -27,13 +32,15 @@ class OrderService:
             order_data: Validated order data from webhook
 
         Returns:
-            Order: The created or updated order
+            (Order, created, old_status): Order instance, created flag, previous status (if any)
 
         Raises:
             ValidationError: If order data is invalid
         """
         order_id = order_data.pop('order_id')
         platform = order_data.pop('platform')
+        status_note = order_data.pop('status_note', '')
+        status_timestamp = order_data.pop('status_timestamp', None)
 
         with transaction.atomic():
             # Try to get existing order or create new one
@@ -44,18 +51,55 @@ class OrderService:
                 defaults=order_data
             )
 
+            old_status = None
             if not created:
+                old_status = order.order_status
+                if 'order_status' in order_data:
+                    if not Order.is_valid_status_transition(old_status, order_data['order_status']):
+                        raise ValidationError(
+                            f"Invalid status transition: {old_status} -> {order_data['order_status']}"
+                        )
                 # Update existing order
                 for field, value in order_data.items():
                     setattr(order, field, value)
                 order.save()
+            else:
+                # Ensure required fields for new order
+                if not getattr(order, 'total_amount', None):
+                    raise ValidationError("total_amount is required for new orders")
+                if not getattr(order, 'order_date', None):
+                    raise ValidationError("order_date is required for new orders")
 
             # Record webhook attempt
             order.record_webhook_attempt(success=True)
 
+            # Record status history + notifications
+            from notifications.tasks import (
+                send_order_created_notifications,
+                send_order_status_notifications,
+                send_tracking_activated_notifications
+            )
+
+            if created:
+                order.add_status_history(
+                    note="Order created via webhook",
+                    source=source,
+                    timestamp=status_timestamp
+                )
+                TrackingSubscription.objects.get_or_create(order=order)
+                send_order_created_notifications.delay(str(order.id))
+                send_tracking_activated_notifications.delay(str(order.id))
+            elif old_status and old_status != order.order_status:
+                order.add_status_history(
+                    note=status_note or f"Status changed via {source}",
+                    source=source,
+                    timestamp=status_timestamp
+                )
+                send_order_status_notifications.delay(str(order.id), old_status, order.order_status)
+
             logger.info(f"Order {'created' if created else 'updated'}: {order_id} for company {company.email}")
 
-            return order
+            return order, created, old_status
 
     @staticmethod
     def update_order_status(order: Order, new_status: str, **kwargs) -> Order:
@@ -78,19 +122,27 @@ class OrderService:
             raise ValidationError(f"Invalid order status: {new_status}")
 
         with transaction.atomic():
+            old_status = order.order_status
+
+            if not Order.is_valid_status_transition(old_status, new_status):
+                raise ValidationError(f"Invalid status transition: {old_status} -> {new_status}")
+
             # Update status
             order.order_status = new_status
 
             # Handle status-specific logic
-            if new_status == Order.OrderStatus.SHIPPED:
-                order.shipped_date = timezone.now()
+            status_timestamp = kwargs.pop('status_timestamp', None)
+            status_note = kwargs.pop('status_note', '')
+
+            if new_status == Order.OrderStatus.IN_TRANSIT:
+                order.shipped_date = status_timestamp or timezone.now()
                 if 'tracking_number' in kwargs:
                     order.tracking_number = kwargs['tracking_number']
                 if 'carrier' in kwargs:
                     order.carrier = kwargs['carrier']
 
             elif new_status == Order.OrderStatus.DELIVERED:
-                order.delivered_date = timezone.now()
+                order.delivered_date = status_timestamp or timezone.now()
 
             # Update other fields
             for field, value in kwargs.items():
@@ -98,6 +150,15 @@ class OrderService:
                     setattr(order, field, value)
 
             order.save()
+
+            if old_status != new_status:
+                order.add_status_history(
+                    note=status_note or "Status updated",
+                    source="system",
+                    timestamp=status_timestamp
+                )
+                from notifications.tasks import send_order_status_notifications
+                send_order_status_notifications.delay(str(order.id), old_status, new_status)
 
             logger.info(f"Order {order.order_id} status updated to {new_status}")
 
@@ -115,7 +176,7 @@ class OrderService:
         Returns:
             Dict containing various statistics
         """
-        start_date = timezone.now() - timezone.timedelta(days=days)
+        start_date = timezone.now() - timedelta(days=days)
 
         orders = Order.objects.filter(company=company, created_at__gte=start_date)
 
@@ -141,8 +202,8 @@ class OrderService:
 
         # Overdue orders
         overdue_orders = orders.filter(
-            Q(order_status__in=[Order.OrderStatus.PENDING, Order.OrderStatus.CONFIRMED]) &
-            Q(order_date__lt=timezone.now() - timezone.timedelta(days=1))
+            Q(order_status__in=[Order.OrderStatus.PENDING]) &
+            Q(order_date__lt=timezone.now() - timedelta(days=1))
         ).count()
 
         # Average order value
@@ -240,12 +301,12 @@ class WebhookService:
                 }
 
             # Create/update order
-            order = OrderService.create_order_from_webhook(company, payload)
+            order, created, _old_status = OrderService.create_or_update_order(company, payload, source="webhook")
 
             return {
                 'success': True,
                 'order_id': str(order.id),
-                'created': True,  # This would need to be tracked
+                'created': created,
                 'message': 'Order processed successfully'
             }
 
