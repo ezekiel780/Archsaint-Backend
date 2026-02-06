@@ -229,8 +229,8 @@ def send_webhook_health_report():
     Periodic task to send webhook health reports.
     Can include metrics like success rates, failure rates, etc.
     """
-    from django.core.mail import send_mail
     from django.conf import settings
+    from notifications.services import EmailService
 
     # Calculate webhook health metrics
     total_events = WebhookEvent.objects.count()
@@ -269,12 +269,13 @@ def send_webhook_health_report():
         message += f"\n- {event.id}: {event.event_type} ({event.company.company_name}) - {event.error_message[:100]}..."
 
     try:
-        send_mail(
-            subject,
-            message,
-            settings.DEFAULT_FROM_EMAIL,
-            [settings.ADMINS[0][1] if settings.ADMINS else 'admin@example.com'],
-            fail_silently=False
+        admin_email = settings.ADMINS[0][1] if settings.ADMINS else "admin@example.com"
+        EmailService.send_email(
+            to_email=admin_email,
+            subject=subject,
+            message=message,
+            is_html=False,
+            from_email=settings.DEFAULT_FROM_EMAIL,
         )
         logger.info("Webhook health report sent successfully")
     except Exception as e:

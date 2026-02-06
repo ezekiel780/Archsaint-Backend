@@ -1,5 +1,5 @@
 from celery import shared_task
-from django.core.mail import send_mail as django_send_mail
+from notifications.services import EmailService
 
 
 @shared_task
@@ -14,15 +14,13 @@ def send_a_mail(title, message, to, is_html=False):
         is_html (bool): Whether the message is HTML formatted
     """
     try:
-        django_send_mail(
+        return EmailService.send_email(
+            to_email=to,
             subject=title,
-            message=message if not is_html else '',
-            html_message=message if is_html else None,
+            message=message,
+            is_html=is_html,
             from_email=None,  # Uses DEFAULT_FROM_EMAIL from settings
-            recipient_list=[to],
-            fail_silently=False,
         )
-        return True
     except Exception as e:
         # Log the error in production
         print(f"Failed to send email to {to}: {str(e)}")

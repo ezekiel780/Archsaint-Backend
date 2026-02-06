@@ -1,5 +1,5 @@
 import logging
-from django.core.mail import send_mail as django_send_mail
+#from django.core.mail import send_mail as django_send_mail
 from django.conf import settings
 from .models import NotificationLog, NotificationTemplate, NotificationPreference, NotificationType, NotificationEvent
 
@@ -162,38 +162,48 @@ class NotificationService:
 
 class EmailService:
     """
-    Service for sending emails.
+    Service for sending emails using Resend API.
     """
 
     @staticmethod
-    def send_email(to_email, subject, message, is_html=False):
+    def send_email(to_email, subject, message, is_html=False, from_email=None):
         """
-        Send email using Django's send_mail.
+        Send email using Resend API.
 
         Args:
             to_email (str): Recipient email
             subject (str): Email subject
             message (str): Email message
             is_html (bool): Whether message is HTML
+            from_email (str | None): Sender email (optional)
 
         Returns:
             bool: Success status
         """
         try:
-            django_send_mail(
+            from utils.email_service import email_service
+            
+           
+            if is_html:
+                html_content = message
+            else:
+                
+                html_content = f"<html><body><pre style='font-family: Arial, sans-serif; white-space: pre-wrap;'>{message}</pre></body></html>"
+            
+            
+            email_service.send_email(
+                to_email=to_email,
                 subject=subject,
-                message=message if not is_html else '',
-                html_message=message if is_html else None,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[to_email],
-                fail_silently=False,
+                html_content=html_content,
+                from_email=from_email
             )
-            logger.info(f"Email sent successfully to {to_email}")
+            
+            logger.info(f"Email sent successfully to {to_email} via Resend")
             return True
+            
         except Exception as e:
-            logger.error(f"Failed to send email to {to_email}: {str(e)}")
+            logger.error(f"Failed to send email to {to_email} via Resend: {str(e)}")
             return False
-
 
 class SMSService:
     """

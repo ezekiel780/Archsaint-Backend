@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "orders",
     "webhooks",
     "notifications",
+    "utils",
 ]
 
 # ----------------------------------------
@@ -243,30 +244,10 @@ else:
     SESSION_COOKIE_SECURE = True
 
 # ----------------------------------------
-# EMAIL
+# EMAIL (Resend)
 # ----------------------------------------
-# Check if SMTP settings are configured
-EMAIL_HOST = env("EMAIL_HOST", default=None)
-EMAIL_HOST_USER = env("EMAIL_HOST_USER", default=None)
-EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default=None)
-
-if EMAIL_HOST and EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
-    # SMTP settings are configured - use real email
-    EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
-    EMAIL_PORT = env("EMAIL_PORT", default=587)
-    EMAIL_USE_TLS = env("EMAIL_USE_TLS", default=True)
-    EMAIL_USE_SSL = env("EMAIL_USE_SSL", default=False)
-elif DEBUG:
-    # Development: Print emails to console
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-else:
-    
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-    EMAIL_PORT = env("EMAIL_PORT", default=587)
-    EMAIL_USE_TLS = env("EMAIL_USE_TLS", default=True)
-    EMAIL_USE_SSL = env("EMAIL_USE_SSL", default=False)
-
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@myorderfellow.com")
+RESEND_API_KEY = env("RESEND_API_KEY")
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL")
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "My Order Fellow API",
