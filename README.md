@@ -16,6 +16,7 @@
 
 - [Features](#features)
 - [Tech Stack](#tech-stack)
+- [Frontend](#frontend)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
 - [API Documentation](#api-documentation)
@@ -59,7 +60,7 @@
   - Delivery notifications
 - HTML email templates with company branding
 - Asynchronous email processing using Celery
-- Support for SendGrid, SMTP, and other email backends
+- Support for Resend, SMTP, and other email backends
 
 ### 👨‍💼 Admin Dashboard
 - Django admin interface for KYC review
@@ -78,14 +79,22 @@
 - **Authentication:** JWT (Simple JWT)
 - **API Documentation:** drf-spectacular (Swagger/OpenAPI 3.0)
 - **Task Queue:** Celery 5.3
-- **Message Broker:** Redis 7.0
-- **Email Service:** SendGrid SMTP (configurable)
+- **Message Broker:** Redis 7.0 (Upstash on Render)
+- **Email Service:** Resend (configurable)
 
 ### DevOps
 - **Containerization:** Docker & Docker Compose
 - **Web Server:** Gunicorn (production)
 - **Reverse Proxy:** Nginx (production)
 - **Process Manager:** Supervisor
+
+---
+
+## Frontend
+
+- **Framework:** React + JavaScript
+- **Hosting:** Vercel
+- **Live App (consumes this API):** https://archsaint-frontend.vercel.app/
 
 ---
 
@@ -397,27 +406,23 @@ my-order-fellow/
 
 ## 📧 Email Configuration
 
-### Current Setup: SendGrid Free Tier
+### Current Setup: Resend
 
-The application is currently configured to use **SendGrid's free tier** for email delivery.
+The application is configured to use **Resend** for email delivery.
 
-#### **SendGrid Configuration**
+#### **Resend Configuration**
 
-1. **Get SendGrid API Key**
-   - Sign up at https://sendgrid.com
+1. **Get Resend API Key**
+   - Sign up at https://resend.com
    - Create an API key
-   - Verify sender email address
+   - Verify sender email address/domain
 
 2. **Configure in `.env`**
 ```env
-   # SendGrid SMTP Configuration
+   # Resend Configuration
    EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-   EMAIL_HOST=smtp.sendgrid.net
-   EMAIL_PORT=587
-   EMAIL_USE_TLS=True
-   EMAIL_HOST_USER=apikey
-   EMAIL_HOST_PASSWORD=your_sendgrid_api_key_here
    DEFAULT_FROM_EMAIL=noreply@yourdomain.com
+   RESEND_API_KEY=your_resend_api_key_here
 ```
 
 3. **Verify Configuration**
@@ -426,7 +431,7 @@ The application is currently configured to use **SendGrid's free tier** for emai
 ```
 ```python
    from django.core.mail import send_mail
-   
+
    send_mail(
        'Test Email',
        'This is a test email from My Order Fellow',
@@ -487,21 +492,17 @@ ALLOWED_HOSTS=localhost,127.0.0.1
 DATABASE_URL=postgresql://user:password@localhost:5432/myorderfellow
 
 
-# Redis
+# Redis (Upstash on Render in production)
 REDIS_URL=redis://localhost:6379/0
 
 # Celery
 CELERY_BROKER_URL=redis://localhost:6379/0
 CELERY_RESULT_BACKEND=redis://localhost:6379/0
 
-# Email Configuration (SendGrid)
+# Email Configuration (Resend)
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-EMAIL_HOST=smtp.sendgrid.net
-EMAIL_PORT=587
-EMAIL_USE_TLS=True
-EMAIL_HOST_USER=apikey
-EMAIL_HOST_PASSWORD=SG.your_sendgrid_api_key_here
 DEFAULT_FROM_EMAIL=noreply@myorderfellow.com
+RESEND_API_KEY=your_resend_api_key_here
 
 # JWT Settings
 JWT_ACCESS_TOKEN_LIFETIME=60  # minutes
@@ -571,7 +572,7 @@ docker-compose exec web coverage report
 - [ ] Set `DEBUG=False` in `.env`
 - [ ] Configure PostgreSQL database
 - [ ] Set up Redis for Celery
-- [ ] Configure production email backend (SendGrid/SMTP)
+- [ ] Configure production email backend (Resend/SMTP)
 - [ ] Set strong `SECRET_KEY`
 - [ ] Configure `ALLOWED_HOSTS`
 - [ ] Set up SSL/HTTPS
@@ -598,6 +599,11 @@ docker-compose -f docker-compose.prod.yml run web python manage.py collectstatic
 # Start services
 docker-compose -f docker-compose.prod.yml up -d
 ```
+
+### Hosted Deployments
+
+- **Backend:** Render (PostgreSQL + Upstash Redis)
+- **Frontend:** Vercel (React app)
 
 ---
 
@@ -691,7 +697,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - Django REST Framework team
 - Celery project
-- SendGrid for email delivery
+- Resend for email delivery
 - All contributors and testers
 
 ---
